@@ -1,0 +1,184 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", "Instrument Sans", sans-serif;
+  --font-body: "Instrument Sans", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-ink-950: #0c0e12;
+  --color-ink-900: #12151c;
+  --color-ink-850: #171b23;
+  --color-ink-800: #1d222c;
+  --color-ink-700: #29303d;
+  --color-ink-600: #39424f;
+
+  --color-fog-100: #eceae3;
+  --color-fog-300: #b9bec9;
+  --color-fog-500: #8a91a0;
+  --color-fog-600: #646c7c;
+
+  --color-ember-600: #e8431f;
+  --color-ember-500: #ff4d24;
+  --color-ember-400: #ff7a45;
+  --color-ember-300: #ffa07e;
+
+  --color-peri-400: #8f92e8;
+  --color-moss-400: #4fbf7f;
+  --color-gold-400: #e8b54d;
+}
+
+html {
+  color-scheme: dark;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  @apply font-body text-fog-100 antialiased;
+  /* kills the 300ms tap delay + accidental double-tap zoom on mobile */
+  touch-action: manipulation;
+  background-color: var(--color-ink-950);
+  background-image:
+    radial-gradient(1100px 480px at 85% -8%, rgba(255, 77, 36, 0.09), transparent 62%),
+    radial-gradient(900px 420px at 8% -12%, rgba(143, 146, 232, 0.07), transparent 58%),
+    radial-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+  background-size: auto, auto, 26px 26px;
+  background-attachment: fixed;
+  min-height: 100dvh;
+}
+
+::selection {
+  background: rgba(255, 77, 36, 0.35);
+  color: #fff;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-ink-700) transparent;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-ink-700);
+  border-radius: 8px;
+  border: 3px solid var(--color-ink-950);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+/* ---------- motion ---------- */
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@keyframes flash {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  25% {
+    opacity: 0.95;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+@keyframes ticker-dot {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.card-reveal {
+  animation: rise 0.55s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+.anim-fade {
+  animation: fade 0.25s ease both;
+}
+.anim-pop {
+  animation: pop 0.28s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+.anim-sheet {
+  animation: sheet-up 0.34s cubic-bezier(0.25, 0.8, 0.3, 1) both;
+}
+.anim-toast {
+  animation: toast-in 0.3s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+.anim-flash {
+  animation: flash 0.7s ease-out both;
+}
+.live-dot {
+  animation: ticker-dot 1.8s ease-in-out infinite;
+}
+
+.skeleton {
+  background: linear-gradient(110deg, #171b23 40%, #20262f 50%, #171b23 60%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s linear infinite;
+}
