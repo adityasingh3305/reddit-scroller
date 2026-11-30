@@ -7,6 +7,14 @@ export type SortKey = "hot" | "new" | "top" | "rising";
 export type TopTime = "hour" | "day" | "week" | "month" | "year" | "all";
 export type SearchSort = "relevance" | "hot" | "new" | "top" | "comments";
 
+import {
+  sampleComments,
+  sampleFeedPage,
+  sampleSearchPage,
+  sampleSubAbout,
+  sampleSubSearch,
+} from "./sampleFeed";
+
 export interface RedditPost {
   [key: string]: any;
 }
@@ -46,8 +54,42 @@ const MIRRORS = ["https://www.reddit.com", "https://old.reddit.com"];
 
 let jsonpSeq = 0;
 
+/* ------------------------------------------------------------------ */
+/*  Offline fallback                                                   */
+/*  When Reddit's anonymous JSON is unreachable (no CORS headers in    */
+/*  the browser, or a sandbox/network that blocks the host outright)   */
+/*  the layer flips to a locally-generated sample feed instead of      */
+/*  dead-ending on a retry screen. Retrying can't fix a hard block,    */
+/*  so the UI stays usable and explains what happened.                 */
+/* ------------------------------------------------------------------ */
+
+let sampleMode = false;
+
+/** True once Reddit has proven unreachable and the demo feed took over. */
+export const isSampleMode = (): boolean => sampleMode;
+
+/** Drop back to live Reddit on the next request. */
+export const disableSampleMode = (): void => {
+  sampleMode = false;
+  jsonpDisabled = false;
+};
+
+/** JSONP on a blocked origin hangs until timeout — only eat the wait once. */
+let jsonpDisabled = false;
+
+/**
+ * How long JSONP gets before we stop trusting it. Reddit's public JSON no
+ * longer wraps the payload in the requested callback, so this path usually
+ * fails (Uncaught SyntaxError from the script) or simply hangs. Either way
+ * the demo feed should appear quickly rather than after a long stall.
+ */
+const JSONP_TIMEOUT_MS = 4000;
+
 /** Classic JSONP via script injection — used when fetch is blocked by CORS. */
-function jsonpRequest(url: string, timeoutMs = 15000): Promise<any> {
+function jsonpRequest(url: string, timeoutMs = JSONP_TIMEOUT_MS): Promise<any> {
+  if (jsonpDisabled || typeof document === "undefined") {
+    return Promise.reject(new Error("Network error"));
+  }
   return new Promise((resolve, reject) => {
     const cbName = `__scrollerJsonp${Date.now()}x${jsonpSeq++}`;
     const script = document.createElement("script");
@@ -55,6 +97,7 @@ function jsonpRequest(url: string, timeoutMs = 15000): Promise<any> {
     const timer = window.setTimeout(() => {
       if (!settled) {
         settled = true;
+        jsonpDisabled = true; // hung: don't pay this wait again
         cleanup();
         reject(new Error("Request timed out"));
       }
@@ -71,11 +114,23 @@ function jsonpRequest(url: string, timeoutMs = 15000): Promise<any> {
         resolve(data);
       }
     };
+    /* The payload arrives as bare JSON, so this fires after the callback was
+       never called — treat it as a dead end instead of a pending request. */
+    script.onload = () => {
+      if (!settled) {
+        settled = true;
+        jsonpDisabled = true;
+        cleanup();
+        reject(new Error("JSONP payload was not wrapped"));
+      }
+    };
     script.src = `${url}${url.includes("?") ? "&" : "?"}jsonp=${cbName}`;
     script.onerror = () => {
       if (!settled) {
         settled = true;
         cleanup();
+        /* the origin clearly blocks script loads — stop paying the timeout */
+        jsonpDisabled = true;
         reject(new Error("Network error"));
       }
     };
@@ -100,6 +155,9 @@ export class RedditAPI {
   private async get(endpoint: string, params: Record<string, string>): Promise<any> {
     const qs = new URLSearchParams({ raw_json: "1", ...params }).toString();
     let sawRateLimit = false;
+    let sawResponse = false;
+
+    if (sampleMode) throw new Error("sample mode");
 
     for (const base of MIRRORS) {
       const url = `${base}${endpoint}?${qs}`;
@@ -107,9 +165,13 @@ export class RedditAPI {
         const res = await fetch(url, { credentials: "omit" });
         if (res.status === 429) {
           sawRateLimit = true;
+          sawResponse = true;
           continue;
         }
-        if (!res.ok) continue;
+        if (!res.ok) {
+          sawResponse = true;
+          continue;
+        }
         return await res.json();
       } catch {
         /* CORS / network — try the next mirror */
@@ -121,6 +183,11 @@ export class RedditAPI {
       return await jsonpRequest(`${MIRRORS[0]}${endpoint}?${qs}`);
     } catch (err) {
       if (sawRateLimit) throw new RateLimitError();
+      /* A hard block (CORS + blocked script loads) never clears on retry,
+         so switch to the demo feed rather than dead-ending the UI. A run of
+         opaque non-OK responses is more likely a temporary throttle, so it
+         still surfaces as a retryable rate limit. */
+      if (!sawResponse) sampleMode = true;
       throw err;
     }
   }
@@ -135,19 +202,29 @@ export class RedditAPI {
     if (after) params.after = after;
     if (t) params.t = t;
 
-    const data = await this.get(`/r/${subreddit.trim()}/${base}.json`, params);
-    const children: any[] = data?.data?.children ?? [];
-    return {
-      posts: children.filter((c) => c?.kind === "t3").map((c) => c.data),
-      afterToken: data?.data?.after ?? "",
-    };
+    try {
+      const data = await this.get(`/r/${subreddit.trim()}/${base}.json`, params);
+      const children: any[] = data?.data?.children ?? [];
+      return {
+        posts: children.filter((c) => c?.kind === "t3").map((c) => c.data),
+        afterToken: data?.data?.after ?? "",
+      };
+    } catch (err) {
+      if (!sampleMode) throw err;
+      return sampleFeedPage(after);
+    }
   }
 
   /** Fetch the comment tree for a post permalink. */
   async fetchComments(permalink: string, sort = "confidence"): Promise<CommentNode[]> {
-    const data = await this.get(`${permalink}.json`, { limit: "150", sort, depth: "6" });
-    const children: any[] = Array.isArray(data) ? data?.[1]?.data?.children ?? [] : [];
-    return walkComments(children, 0);
+    try {
+      const data = await this.get(`${permalink}.json`, { limit: "150", sort, depth: "6" });
+      const children: any[] = Array.isArray(data) ? data?.[1]?.data?.children ?? [] : [];
+      return walkComments(children, 0);
+    } catch (err) {
+      if (!sampleMode) throw err;
+      return sampleComments(permalink);
+    }
   }
 
   /** Full-text post search — all of reddit, or restricted to one subreddit. */
@@ -175,22 +252,32 @@ export class RedditAPI {
     if (opts.sort === "top" && opts.time) params.t = opts.time;
     if (opts.after) params.after = opts.after;
 
-    const data = await this.get("/search.json", params);
-    const children: any[] = data?.data?.children ?? [];
-    return {
-      posts: children.filter((c) => c?.kind === "t3").map((c) => c.data),
-      afterToken: data?.data?.after ?? "",
-    };
+    try {
+      const data = await this.get("/search.json", params);
+      const children: any[] = data?.data?.children ?? [];
+      return {
+        posts: children.filter((c) => c?.kind === "t3").map((c) => c.data),
+        afterToken: data?.data?.after ?? "",
+      };
+    } catch (err) {
+      if (!sampleMode) throw err;
+      return sampleSearchPage(query, opts.after);
+    }
   }
 
   /** Subreddit autocomplete. */
   async searchSubreddits(query: string): Promise<SubInfo[]> {
-    const data = await this.get("/subreddits/search.json", {
-      q: query,
-      limit: "8",
-      include_over_18: "1",
-    });
-    return (data?.data?.children ?? []).map((c: any) => toSubInfo(c.data));
+    try {
+      const data = await this.get("/subreddits/search.json", {
+        q: query,
+        limit: "8",
+        include_over_18: "1",
+      });
+      return (data?.data?.children ?? []).map((c: any) => toSubInfo(c.data));
+    } catch (err) {
+      if (!sampleMode) throw err;
+      return sampleSubSearch(query);
+    }
   }
 
   /** Subreddit metadata (icon, subscribers…). */
@@ -200,7 +287,7 @@ export class RedditAPI {
       if (!data?.data?.display_name) return null;
       return toSubInfo(data.data);
     } catch {
-      return null;
+      return sampleMode ? sampleSubAbout(name) : null;
     }
   }
 }

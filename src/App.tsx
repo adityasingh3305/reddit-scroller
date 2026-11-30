@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
+  disableSampleMode,
+  isSampleMode,
   RateLimitError,
   type RedditPost,
   type SearchSort,
@@ -61,6 +63,8 @@ interface FeedState {
   loading: boolean;
   error: string | null;
   exhausted: boolean;
+  /** true when the feed is the offline demo instead of live reddit */
+  sample: boolean;
 }
 
 const EMPTY_FEED: FeedState = {
@@ -69,6 +73,7 @@ const EMPTY_FEED: FeedState = {
   loading: false,
   error: null,
   exhausted: false,
+  sample: false,
 };
 
 export default function App() {
@@ -124,6 +129,7 @@ export default function App() {
             loading: false,
             error: null,
             exhausted: !page.afterToken || page.posts.length === 0,
+            sample: isSampleMode(),
           };
         });
       } catch (err) {
@@ -143,9 +149,16 @@ export default function App() {
   /* reload from scratch whenever the source changes */
   useEffect(() => {
     reqIdRef.current++;
-    setFeed({ ...EMPTY_FEED, loading: true });
+    setFeed({ ...EMPTY_FEED, loading: true, sample: isSampleMode() });
     load(true);
   }, [load]);
+
+  /* try live reddit again after a fallback to the demo feed */
+  const retryLive = useCallback(() => {
+    disableSampleMode();
+    push("Retrying reddit…", "info");
+    load(true);
+  }, [load, push]);
 
   /* persist preferences */
   useEffect(() => {
@@ -277,6 +290,24 @@ export default function App() {
             endless scroll · reddit public json · zero login
           </span>
         </div>
+
+        {feed.sample && (
+          <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-gold-400/30 bg-gold-400/10 px-3.5 py-2.5">
+            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-gold-400">
+              demo feed
+            </span>
+            <p className="flex-1 text-[13px] leading-snug text-fog-300">
+              Reddit&rsquo;s public JSON isn&rsquo;t reachable from here, so this is a local
+              sample feed. The grid, reel and comments all still work.
+            </p>
+            <button
+              onClick={retryLive}
+              className="h-8 shrink-0 rounded-md border border-ink-700 bg-ink-850 px-3 text-xs font-semibold text-fog-100 transition-all hover:border-gold-400/60 hover:text-gold-400 active:scale-95"
+            >
+              Retry live
+            </button>
+          </div>
+        )}
 
         <HomeGrid
           posts={displayPosts}
