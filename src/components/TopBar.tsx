@@ -134,7 +134,7 @@ export function TopBar({
       } finally {
         setSearching(false);
       }
-    }, 280);
+    }, searchMode === "posts" ? 450 : 280);
     return () => window.clearTimeout(debounceRef.current);
   }, [query, searchMode]);
 

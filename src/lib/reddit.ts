@@ -1,6 +1,6 @@
 /* ------------------------------------------------------------------ */
-/*  Reddit public-JSON data layer                                      */
-/*  direct fetch (CORS) → mirror fetch → JSONP fallback                */
+/*  Reddit data layer via Arctic Shift community archive               */
+/*  https://arctic-shift.photon-reddit.com                            */
 /* ------------------------------------------------------------------ */
 
 export type SortKey = "hot" | "new" | "top" | "rising";
@@ -37,51 +37,20 @@ export interface CommentNode {
 
 export class RateLimitError extends Error {
   constructor() {
-    super("Reddit is rate-limiting requests");
+    super("Arctic Shift is rate-limiting requests");
     this.name = "RateLimitError";
   }
 }
 
-const MIRRORS = ["https://www.reddit.com", "https://old.reddit.com"];
+const ARCTIC_SHIFT_BASE = "https://arctic-shift.photon-reddit.com";
 
-let jsonpSeq = 0;
-
-/** Classic JSONP via script injection — used when fetch is blocked by CORS. */
-function jsonpRequest(url: string, timeoutMs = 15000): Promise<any> {
-  return new Promise((resolve, reject) => {
-    const cbName = `__scrollerJsonp${Date.now()}x${jsonpSeq++}`;
-    const script = document.createElement("script");
-    let settled = false;
-    const timer = window.setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        cleanup();
-        reject(new Error("Request timed out"));
-      }
-    }, timeoutMs);
-    const cleanup = () => {
-      delete (window as any)[cbName];
-      script.remove();
-      window.clearTimeout(timer);
-    };
-    (window as any)[cbName] = (data: unknown) => {
-      if (!settled) {
-        settled = true;
-        cleanup();
-        resolve(data);
-      }
-    };
-    script.src = `${url}${url.includes("?") ? "&" : "?"}jsonp=${cbName}`;
-    script.onerror = () => {
-      if (!settled) {
-        settled = true;
-        cleanup();
-        reject(new Error("Network error"));
-      }
-    };
-    document.head.appendChild(script);
-  });
-}
+const TOP_WINDOW_SECONDS: Record<string, number> = {
+  hour: 3600,
+  day: 86400,
+  week: 86400 * 7,
+  month: 86400 * 30,
+  year: 86400 * 365,
+};
 
 export class RedditAPI {
   readonly limit: number;
@@ -97,60 +66,81 @@ export class RedditAPI {
     return { base: sort, t: null };
   }
 
-  private async get(endpoint: string, params: Record<string, string>): Promise<any> {
-    const qs = new URLSearchParams({ raw_json: "1", ...params }).toString();
-    let sawRateLimit = false;
-
-    for (const base of MIRRORS) {
-      const url = `${base}${endpoint}?${qs}`;
-      try {
-        const res = await fetch(url, { credentials: "omit" });
-        if (res.status === 429) {
-          sawRateLimit = true;
-          continue;
-        }
-        if (!res.ok) continue;
-        return await res.json();
-      } catch {
-        /* CORS / network — try the next mirror */
-      }
+  private async get(endpoint: string, params: Record<string, string>, retries = 1): Promise<any> {
+    const qs = new URLSearchParams(params).toString();
+    const url = `${ARCTIC_SHIFT_BASE}${endpoint}?${qs}`;
+    const res = await fetch(url, { credentials: "omit" });
+    if (res.status === 422 && retries > 0) {
+      await new Promise((r) => setTimeout(r, 600));
+      return this.get(endpoint, params, retries - 1);
     }
-
-    // last resort: JSONP against the primary origin
-    try {
-      return await jsonpRequest(`${MIRRORS[0]}${endpoint}?${qs}`);
-    } catch (err) {
-      if (sawRateLimit) throw new RateLimitError();
-      throw err;
+    if (res.status === 429) {
+      throw new RateLimitError();
     }
+    if (!res.ok) {
+      throw new Error(`Arctic Shift HTTP ${res.status}`);
+    }
+    return await res.json();
   }
 
   /** Fetch one page of posts from a subreddit (or multi like "aww+pics"). */
   async fetchPosts(subreddit: string, sort: string, after = ""): Promise<FeedPage> {
     const { base, t } = this.sortParts(sort);
-    const params: Record<string, string> = {
-      limit: String(this.limit),
-      include_over_18: "1",
-    };
-    if (after) params.after = after;
-    if (t) params.t = t;
+    const subs = subreddit
+      .split("+")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (subs.length === 0) return { posts: [], afterToken: "" };
 
-    const data = await this.get(`/r/${subreddit.trim()}/${base}.json`, params);
-    const children: any[] = data?.data?.children ?? [];
-    return {
-      posts: children.filter((c) => c?.kind === "t3").map((c) => c.data),
-      afterToken: data?.data?.after ?? "",
-    };
+    const perSubLimit = subs.length > 1 ? Math.max(10, Math.ceil(this.limit / subs.length)) : this.limit;
+    const windowSec = t ? TOP_WINDOW_SECONDS[t] : undefined;
+    const afterFilter = windowSec
+      ? String(Math.floor(Date.now() / 1000) - windowSec)
+      : undefined;
+
+    const pages = await Promise.all(
+      subs.map(async (sub) => {
+        const params: Record<string, string> = {
+          subreddit: sub,
+          limit: String(perSubLimit),
+          sort: "desc",
+        };
+        if (after) params.before = after;
+        if (afterFilter) params.after = afterFilter;
+        const json = await this.get("/api/posts/search", params);
+        return (json?.data ?? []) as RedditPost[];
+      })
+    );
+
+    const posts = pages.flat();
+    if (base === "top") {
+      posts.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    } else if (subs.length > 1) {
+      posts.sort((a, b) => (b.created_utc ?? 0) - (a.created_utc ?? 0));
+    }
+
+    const oldest = posts.reduce(
+      (min, p) => (typeof p.created_utc === "number" && p.created_utc < min ? p.created_utc : min),
+      Infinity
+    );
+    const afterToken = Number.isFinite(oldest) && posts.length > 0 ? String(oldest) : "";
+
+    return { posts, afterToken };
   }
 
   /** Fetch the comment tree for a post permalink. */
-  async fetchComments(permalink: string, sort = "confidence"): Promise<CommentNode[]> {
-    const data = await this.get(`${permalink}.json`, { limit: "150", sort, depth: "6" });
-    const children: any[] = Array.isArray(data) ? data?.[1]?.data?.children ?? [] : [];
+  async fetchComments(permalink: string, _sort = "confidence"): Promise<CommentNode[]> {
+    const match = permalink.match(/\/comments\/([a-z0-9]+)/i);
+    if (!match) return [];
+    const data = await this.get("/api/comments/tree", {
+      link_id: match[1],
+      limit: "150",
+    });
+    const children: any[] = Array.isArray(data?.data) ? data.data : [];
     return walkComments(children, 0);
   }
 
-  /** Full-text post search — all of reddit, or restricted to one subreddit. */
+  /** Full-text post search — restricted to a subreddit, or across matching/popular subs for "All". */
   async searchPosts(
     query: string,
     opts: {
@@ -161,44 +151,92 @@ export class RedditAPI {
       limit?: number;
     } = {}
   ): Promise<FeedPage> {
-    const params: Record<string, string> = {
-      q: query,
-      type: "link",
-      sort: opts.sort ?? "relevance",
-      limit: String(opts.limit ?? this.limit),
-      include_over_18: "1",
-    };
-    if (opts.subreddit) {
-      params.restrict_sr = "on";
-      params.sr_name = opts.subreddit;
-    }
-    if (opts.sort === "top" && opts.time) params.t = opts.time;
-    if (opts.after) params.after = opts.after;
+    const q = query.trim();
+    if (!q) return { posts: [], afterToken: "" };
 
-    const data = await this.get("/search.json", params);
-    const children: any[] = data?.data?.children ?? [];
+    let subs: string[];
+    if (opts.subreddit) {
+      subs = opts.subreddit
+        .split("+")
+        .map((s) => s.trim())
+        .filter(Boolean);
+    } else {
+      // Arctic Shift requires a subreddit filter; query up to 2 subreddits sequentially to avoid 422 timeouts.
+      const firstWord = q.split(/\s+/)[0].replace(/[^a-zA-Z0-9_]/g, "");
+      const matched = firstWord ? await this.searchSubreddits(firstWord).catch(() => []) : [];
+      const topMatched = matched.slice(0, 1).map((s) => s.name);
+      subs = Array.from(new Set([...topMatched, "AskReddit", "pics"])).slice(0, 2);
+    }
+
+    const totalLimit = opts.limit ?? this.limit;
+    const perSubLimit = subs.length > 1 ? Math.max(8, Math.ceil(totalLimit / subs.length)) : totalLimit;
+    const afterFilter =
+      opts.sort === "top" && opts.time && TOP_WINDOW_SECONDS[opts.time]
+        ? String(Math.floor(Date.now() / 1000) - TOP_WINDOW_SECONDS[opts.time])
+        : undefined;
+
+    const posts: RedditPost[] = [];
+    let lastErr: unknown = null;
+    for (const sub of subs) {
+      try {
+        const params: Record<string, string> = {
+          subreddit: sub,
+          query: q,
+          limit: String(perSubLimit),
+          sort: "desc",
+        };
+        if (afterFilter) params.after = afterFilter;
+        if (opts.after) params.before = opts.after;
+        const data = await this.get("/api/posts/search", params);
+        if (Array.isArray(data?.data)) {
+          posts.push(...(data.data as RedditPost[]));
+        }
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
+    if (posts.length === 0 && lastErr) {
+      throw lastErr;
+    }
+
+    if (opts.sort === "top") {
+      posts.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    } else {
+      posts.sort((a, b) => (b.created_utc ?? 0) - (a.created_utc ?? 0));
+    }
+
+    const oldest = posts.reduce(
+      (min, p) => (typeof p.created_utc === "number" && p.created_utc < min ? p.created_utc : min),
+      Infinity
+    );
     return {
-      posts: children.filter((c) => c?.kind === "t3").map((c) => c.data),
-      afterToken: data?.data?.after ?? "",
+      posts: posts.slice(0, totalLimit),
+      afterToken: Number.isFinite(oldest) && posts.length > 0 ? String(oldest) : "",
     };
   }
 
   /** Subreddit autocomplete. */
   async searchSubreddits(query: string): Promise<SubInfo[]> {
-    const data = await this.get("/subreddits/search.json", {
-      q: query,
+    const q = query.trim();
+    if (!q) return [];
+    const data = await this.get("/api/subreddits/search", {
+      subreddit_prefix: q,
       limit: "8",
-      include_over_18: "1",
     });
-    return (data?.data?.children ?? []).map((c: any) => toSubInfo(c.data));
+    return (Array.isArray(data?.data) ? data.data : []).map((d: any) => toSubInfo(d));
   }
 
   /** Subreddit metadata (icon, subscribers…). */
   async aboutSubreddit(name: string): Promise<SubInfo | null> {
     try {
-      const data = await this.get(`/r/${name.trim()}/about.json`, {});
-      if (!data?.data?.display_name) return null;
-      return toSubInfo(data.data);
+      const data = await this.get("/api/subreddits/search", {
+        subreddit: name.trim(),
+        limit: "1",
+      });
+      const sub = data?.data?.[0];
+      if (!sub?.display_name) return null;
+      return toSubInfo(sub);
     } catch {
       return null;
     }
