@@ -70,8 +70,8 @@ export class RedditAPI {
     const qs = new URLSearchParams(params).toString();
     const url = `${ARCTIC_SHIFT_BASE}${endpoint}?${qs}`;
     const res = await fetch(url, { credentials: "omit" });
-    if (res.status === 422 && retries > 0) {
-      await new Promise((r) => setTimeout(r, 600));
+    if ((res.status === 422 || res.status === 429) && retries > 0) {
+      await new Promise((r) => setTimeout(r, res.status === 429 ? 1200 : 600));
       return this.get(endpoint, params, retries - 1);
     }
     if (res.status === 429) {
@@ -140,7 +140,7 @@ export class RedditAPI {
     return walkComments(children, 0);
   }
 
-  /** Full-text post search — restricted to a subreddit, or across matching/popular subs for "All". */
+  /** Full-text post search — restricted to a subreddit, or across a matched/popular sub for "All". */
   async searchPosts(
     query: string,
     opts: {
@@ -161,11 +161,10 @@ export class RedditAPI {
         .map((s) => s.trim())
         .filter(Boolean);
     } else {
-      // Arctic Shift requires a subreddit filter; query up to 2 subreddits sequentially to avoid 422 timeouts.
+      // Arctic Shift requires a subreddit filter; pick 1 matched or popular subreddit to stay under rate limits.
       const firstWord = q.split(/\s+/)[0].replace(/[^a-zA-Z0-9_]/g, "");
       const matched = firstWord ? await this.searchSubreddits(firstWord).catch(() => []) : [];
-      const topMatched = matched.slice(0, 1).map((s) => s.name);
-      subs = Array.from(new Set([...topMatched, "AskReddit", "pics"])).slice(0, 2);
+      subs = [matched[0]?.name || "AskReddit"];
     }
 
     const totalLimit = opts.limit ?? this.limit;
@@ -175,8 +174,14 @@ export class RedditAPI {
         ? String(Math.floor(Date.now() / 1000) - TOP_WINDOW_SECONDS[opts.time])
         : undefined;
 
+    if (afterFilter && opts.after && Number(opts.after) <= Number(afterFilter)) {
+      return { posts: [], afterToken: "" };
+    }
+
+    const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
     const posts: RedditPost[] = [];
     let lastErr: unknown = null;
+
     for (const sub of subs) {
       try {
         const params: Record<string, string> = {
@@ -192,11 +197,37 @@ export class RedditAPI {
           posts.push(...(data.data as RedditPost[]));
         }
       } catch (err) {
+        // If Arctic Shift times out (422) on full-text search, fall back to recent posts + client-side filter.
+        if (err instanceof Error && err.message.includes("422")) {
+          try {
+            const fallbackParams: Record<string, string> = {
+              subreddit: sub,
+              limit: "60",
+              sort: "desc",
+            };
+            if (afterFilter) fallbackParams.after = afterFilter;
+            if (opts.after) fallbackParams.before = opts.after;
+            const fb = await this.get("/api/posts/search", fallbackParams, 1);
+            const raw: RedditPost[] = Array.isArray(fb?.data) ? fb.data : [];
+            const filtered = raw.filter((p) => {
+              const hay = `${p.title ?? ""} ${p.selftext ?? ""}`.toLowerCase();
+              return tokens.every((t) => hay.includes(t));
+            });
+            posts.push(...filtered);
+            continue;
+          } catch (fbErr) {
+            lastErr = fbErr;
+            continue;
+          }
+        }
         lastErr = err;
       }
     }
 
     if (posts.length === 0 && lastErr) {
+      if (opts.after && !(lastErr instanceof RateLimitError)) {
+        return { posts: [], afterToken: "" };
+      }
       throw lastErr;
     }
 
