@@ -1,30 +1,44 @@
 @import "tailwindcss";
 
+/* ------------------------------------------------------------------ */
+/*  ScrollX design system — dark, high-contrast, Arial only            */
+/* ------------------------------------------------------------------ */
+
 @theme {
-  --font-display: "Bricolage Grotesque", "Instrument Sans", sans-serif;
-  --font-body: "Instrument Sans", "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  /* Arial is the only typeface in the system */
+  --font-display: Arial, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-body: Arial, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: Arial, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
-  --color-ink-950: #0c0e12;
-  --color-ink-900: #12151c;
-  --color-ink-850: #171b23;
-  --color-ink-800: #1d222c;
-  --color-ink-700: #29303d;
-  --color-ink-600: #39424f;
+  /* canvas + surfaces (ink = dark scale) */
+  --color-ink-950: #080808; /* canvas */
+  --color-ink-900: #0f0f0f;
+  --color-ink-850: #141414;
+  --color-ink-800: #1c1c1c; /* surfaceRaised */
+  --color-ink-700: #3f3f46; /* hairline */
+  --color-ink-600: #52525b;
 
-  --color-fog-100: #eceae3;
-  --color-fog-300: #b9bec9;
-  --color-fog-500: #8a91a0;
-  --color-fog-600: #646c7c;
+  /* text (fog = light scale) */
+  --color-fog-100: #ffffff; /* ink / primary */
+  --color-fog-300: #c4c4c4; /* body */
+  --color-fog-500: #a1a1aa; /* muted */
+  --color-fog-600: #888888; /* faint */
 
-  --color-ember-600: #e8431f;
-  --color-ember-500: #ff4d24;
-  --color-ember-400: #ff7a45;
-  --color-ember-300: #ffa07e;
+  /* accent — the brand is white; ember tokens now resolve to the white/neutral ramp */
+  --color-ember-600: #c4c4c4;
+  --color-ember-500: #ffffff; /* primary */
+  --color-ember-400: #e5e5e5; /* neutral-1 */
+  --color-ember-300: #bdbdbd; /* neutral-2 */
 
-  --color-peri-400: #8f92e8;
-  --color-moss-400: #4fbf7f;
-  --color-gold-400: #e8b54d;
+  /* no semantic status hues in this system — neutrals only */
+  --color-peri-400: #a1a1aa;
+  --color-moss-400: #ffffff;
+  --color-gold-400: #e5e5e5;
+
+  /* shadows (overlay surfaces only) */
+  --shadow-overlay-sm: rgba(0, 0, 0, 0.35) 0px 24px 80px 0px;
+  --shadow-overlay-lg: rgba(0, 0, 0, 0.22) 0px 18px 55px 0px;
+  --shadow-overlay-xl: rgba(0, 0, 0, 0.1) 0px 20px 25px -5px, rgba(0, 0, 0, 0.1) 0px 8px 10px -6px;
 }
 
 html {
@@ -33,21 +47,23 @@ html {
 }
 
 body {
-  @apply font-body text-fog-100 antialiased;
+  @apply font-body antialiased;
+  color: #ffffff;
   /* kills the 300ms tap delay + accidental double-tap zoom on mobile */
   touch-action: manipulation;
-  background-color: var(--color-ink-950);
+  background-color: #080808;
+  /* hero gradients from the design system */
   background-image:
-    radial-gradient(1100px 480px at 85% -8%, rgba(255, 77, 36, 0.09), transparent 62%),
-    radial-gradient(900px 420px at 8% -12%, rgba(143, 146, 232, 0.07), transparent 58%),
-    radial-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px);
-  background-size: auto, auto, 26px 26px;
+    radial-gradient(circle at 0% 0%, rgba(59, 130, 246, 0.12), rgba(0, 0, 0, 0) 544px),
+    radial-gradient(circle at 100% 0%, rgba(168, 85, 247, 0.1), rgba(0, 0, 0, 0) 512px);
+  background-repeat: no-repeat;
   background-attachment: fixed;
   min-height: 100dvh;
+  line-height: 1.5;
 }
 
 ::selection {
-  background: rgba(255, 77, 36, 0.35);
+  background: rgba(255, 255, 255, 0.3);
   color: #fff;
 }
 
@@ -73,6 +89,68 @@ body {
 }
 .no-scrollbar {
   scrollbar-width: none;
+}
+
+/* focus ring — white, per the dark theme */
+:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.6);
+  outline-offset: 2px;
+}
+input:focus-visible,
+textarea:focus-visible {
+  outline: none;
+}
+
+/* ---------- ScrollX components ---------- */
+
+/* circular icon button: 40px, translucent white, hairline border */
+.sx-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  height: 40px;
+  width: 40px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.2s ease;
+}
+.sx-icon-btn:hover {
+  border-color: rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* small compact icon button: 24px, 4px radius, dim black */
+.sx-icon-btn-sm {
+  display: inline-grid;
+  place-items: center;
+  height: 24px;
+  width: 24px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  color: #fff;
+}
+
+/* section gradient from the design system */
+.sx-section-gradient {
+  background-image: linear-gradient(to right bottom, rgba(39, 39, 42, 0.6), rgba(0, 0, 0, 0));
+}
+
+/* display heading: 64px / 0.98 / -3.52px */
+.sx-display {
+  font-size: clamp(40px, 8vw, 64px);
+  font-weight: 700;
+  line-height: 0.98;
+  letter-spacing: -0.055em;
+}
+
+/* uppercase tracked caption */
+.sx-caption {
+  font-size: 11.52px;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.92px;
+  text-transform: uppercase;
 }
 
 /* ---------- motion ---------- */
@@ -178,7 +256,7 @@ body {
 }
 
 .skeleton {
-  background: linear-gradient(110deg, #171b23 40%, #20262f 50%, #171b23 60%);
+  background: linear-gradient(110deg, #101010 40%, #1c1c1c 50%, #101010 60%);
   background-size: 200% 100%;
   animation: shimmer 1.5s linear infinite;
 }

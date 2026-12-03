@@ -43,6 +43,7 @@ export class RateLimitError extends Error {
 }
 
 const ARCTIC_SHIFT_BASE = "https://arctic-shift.photon-reddit.com";
+const PULLPUSH_BASE = "https://api.pullpush.io";
 
 const TOP_WINDOW_SECONDS: Record<string, number> = {
   hour: 3600,
@@ -54,6 +55,8 @@ const TOP_WINDOW_SECONDS: Record<string, number> = {
 
 export class RedditAPI {
   readonly limit: number;
+  private cache = new Map<string, { ts: number; data: any }>();
+  private nextFetchAt = 0;
 
   constructor(limit = 60) {
     this.limit = limit;
@@ -66,21 +69,68 @@ export class RedditAPI {
     return { base: sort, t: null };
   }
 
-  private async get(endpoint: string, params: Record<string, string>, retries = 1): Promise<any> {
-    const qs = new URLSearchParams(params).toString();
-    const url = `${ARCTIC_SHIFT_BASE}${endpoint}?${qs}`;
+  private async fetchJson(url: string, retries = 2): Promise<any> {
+    const cached = this.cache.get(url);
+    if (cached && Date.now() - cached.ts < 60_000) {
+      return cached.data;
+    }
+
+    // Space out uncached requests slightly to avoid Arctic Shift's 422 concurrency timeouts.
+    const now = Date.now();
+    const waitMs = Math.max(0, this.nextFetchAt - now);
+    this.nextFetchAt = Math.max(now, this.nextFetchAt) + 150;
+    if (waitMs > 0) {
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+
     const res = await fetch(url, { credentials: "omit" });
     if ((res.status === 422 || res.status === 429) && retries > 0) {
-      await new Promise((r) => setTimeout(r, res.status === 429 ? 1200 : 600));
-      return this.get(endpoint, params, retries - 1);
+      const attempt = 3 - retries;
+      const delay = res.status === 429 ? 1200 * attempt : 800 * attempt;
+      await new Promise((r) => setTimeout(r, delay));
+      return this.fetchJson(url, retries - 1);
     }
     if (res.status === 429) {
       throw new RateLimitError();
     }
     if (!res.ok) {
-      throw new Error(`Arctic Shift HTTP ${res.status}`);
+      throw new Error(`HTTP ${res.status}`);
     }
-    return await res.json();
+    const json = await res.json();
+    this.cache.set(url, { ts: Date.now(), data: json });
+    return json;
+  }
+
+  private async get(endpoint: string, params: Record<string, string>, retries = 2): Promise<any> {
+    const qs = new URLSearchParams(params).toString();
+    return this.fetchJson(`${ARCTIC_SHIFT_BASE}${endpoint}?${qs}`, retries);
+  }
+
+  private async fetchPullPushSub(
+    subreddit: string,
+    sortType: "created_utc" | "score",
+    limit: number,
+    after?: string,
+    afterFilter?: string
+  ): Promise<FeedPage> {
+    const size = Math.min(100, limit);
+    const params: Record<string, string> = {
+      subreddit,
+      size: String(size),
+      sort: "desc",
+      sort_type: sortType,
+    };
+    if (afterFilter) params.after = afterFilter;
+    if (after && sortType === "created_utc") params.before = after;
+    const qs = new URLSearchParams(params).toString();
+    const json = await this.fetchJson(`${PULLPUSH_BASE}/reddit/search/submission/?${qs}`);
+    const raw: RedditPost[] = Array.isArray(json?.data) ? json.data : [];
+    const oldest = minCreatedUtc(raw);
+    const canPage = sortType === "created_utc" && raw.length >= size && Number.isFinite(oldest);
+    return {
+      posts: raw.filter((p) => !isRemovedPost(p)),
+      afterToken: canPage ? String(Math.floor(oldest) - 1) : "",
+    };
   }
 
   /** Fetch one page of posts from a subreddit (or multi like "aww+pics"). */
@@ -98,32 +148,73 @@ export class RedditAPI {
       ? String(Math.floor(Date.now() / 1000) - windowSec)
       : undefined;
 
-    const pages = await Promise.all(
-      subs.map(async (sub) => {
-        const params: Record<string, string> = {
-          subreddit: sub,
-          limit: String(perSubLimit),
-          sort: "desc",
-        };
-        if (after) params.before = after;
-        if (afterFilter) params.after = afterFilter;
-        const json = await this.get("/api/posts/search", params);
-        return (json?.data ?? []) as RedditPost[];
-      })
-    );
+    // For top month/year/all on a single sub, PullPush supports true score sorting.
+    if (base === "top" && subs.length === 1 && !after && (t === "month" || t === "year" || t === "all")) {
+      try {
+        const ppTop = await this.fetchPullPushSub(subs[0], "score", this.limit, undefined, afterFilter);
+        if (ppTop.posts.length > 0) return ppTop;
+      } catch {
+        /* fall through to Arctic Shift */
+      }
+    }
 
-    const posts = pages.flat();
+    let posts: RedditPost[] = [];
+    let afterToken = "";
+    let cursor = after;
+
+    try {
+      const maxRounds = subs.length === 1 ? 3 : 1;
+      for (let round = 0; round < maxRounds; round++) {
+        const pages = await Promise.all(
+          subs.map(async (sub) => {
+            const params: Record<string, string> = {
+              subreddit: sub,
+              limit: String(perSubLimit),
+              sort: "desc",
+            };
+            if (cursor) params.before = cursor;
+            if (afterFilter) params.after = afterFilter;
+            const json = await this.get("/api/posts/search", params);
+            return (json?.data ?? []) as RedditPost[];
+          })
+        );
+
+        const rawPosts = pages.flat();
+        const oldest = minCreatedUtc(rawPosts);
+        afterToken = Number.isFinite(oldest) && rawPosts.length > 0 ? String(oldest) : "";
+        posts.push(...rawPosts.filter((p) => !isRemovedPost(p)));
+
+        // Keep paging if most of the batch was removed/filtered and more pages exist.
+        if (
+          posts.length >= 15 ||
+          !afterToken ||
+          rawPosts.length < perSubLimit ||
+          (afterFilter && Number(afterToken) <= Number(afterFilter))
+        ) {
+          break;
+        }
+        cursor = afterToken;
+      }
+    } catch (err) {
+      if (posts.length === 0 && subs.length === 1 && !afterFilter) {
+        try {
+          return await this.fetchPullPushSub(subs[0], "created_utc", this.limit, after);
+        } catch {
+          throw err;
+        }
+      }
+      if (posts.length === 0) throw err;
+    }
+
     if (base === "top") {
       posts.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
     } else if (subs.length > 1) {
       posts.sort((a, b) => (b.created_utc ?? 0) - (a.created_utc ?? 0));
     }
 
-    const oldest = posts.reduce(
-      (min, p) => (typeof p.created_utc === "number" && p.created_utc < min ? p.created_utc : min),
-      Infinity
-    );
-    const afterToken = Number.isFinite(oldest) && posts.length > 0 ? String(oldest) : "";
+    if (afterFilter && afterToken && Number(afterToken) <= Number(afterFilter)) {
+      afterToken = "";
+    }
 
     return { posts, afterToken };
   }
@@ -140,7 +231,42 @@ export class RedditAPI {
     return walkComments(children, 0);
   }
 
-  /** Full-text post search — restricted to a subreddit, or across a matched/popular sub for "All". */
+  private async searchPullPush(
+    q: string,
+    opts: { subreddit?: string; sort?: SearchSort; after?: string },
+    totalLimit: number,
+    afterFilter?: string
+  ): Promise<FeedPage> {
+    const size = Math.min(100, totalLimit);
+    const sortType =
+      opts.sort === "top" ? "score" : opts.sort === "comments" ? "num_comments" : "created_utc";
+    const params: Record<string, string> = {
+      q,
+      size: String(size),
+      sort: "desc",
+      sort_type: sortType,
+    };
+    if (opts.subreddit) params.subreddit = opts.subreddit.split("+")[0].trim();
+    if (afterFilter) params.after = afterFilter;
+    if (opts.after && sortType === "created_utc") params.before = opts.after;
+
+    const qs = new URLSearchParams(params).toString();
+    const json = await this.fetchJson(`${PULLPUSH_BASE}/reddit/search/submission/?${qs}`);
+    const rawPosts: RedditPost[] = Array.isArray(json?.data) ? json.data : [];
+
+    const oldest = rawPosts.reduce(
+      (min, p) => (typeof p.created_utc === "number" && p.created_utc < min ? p.created_utc : min),
+      Infinity
+    );
+    const canPage = sortType === "created_utc" && rawPosts.length >= size && Number.isFinite(oldest);
+    const posts = rawPosts.filter((p) => !isRemovedPost(p));
+    return {
+      posts: posts.slice(0, totalLimit),
+      afterToken: canPage ? String(Math.floor(oldest) - 1) : "",
+    };
+  }
+
+  /** Full-text post search — global via PullPush, or subreddit-scoped via Arctic Shift + PullPush fallback. */
   async searchPosts(
     query: string,
     opts: {
@@ -154,23 +280,9 @@ export class RedditAPI {
     const q = query.trim();
     if (!q) return { posts: [], afterToken: "" };
 
-    let subs: string[];
-    if (opts.subreddit) {
-      subs = opts.subreddit
-        .split("+")
-        .map((s) => s.trim())
-        .filter(Boolean);
-    } else {
-      // Arctic Shift requires a subreddit filter; pick 1 matched or popular subreddit to stay under rate limits.
-      const firstWord = q.split(/\s+/)[0].replace(/[^a-zA-Z0-9_]/g, "");
-      const matched = firstWord ? await this.searchSubreddits(firstWord).catch(() => []) : [];
-      subs = [matched[0]?.name || "AskReddit"];
-    }
-
     const totalLimit = opts.limit ?? this.limit;
-    const perSubLimit = subs.length > 1 ? Math.max(8, Math.ceil(totalLimit / subs.length)) : totalLimit;
     const afterFilter =
-      opts.sort === "top" && opts.time && TOP_WINDOW_SECONDS[opts.time]
+      opts.sort === "top" && opts.time && opts.time !== "all" && TOP_WINDOW_SECONDS[opts.time]
         ? String(Math.floor(Date.now() / 1000) - TOP_WINDOW_SECONDS[opts.time])
         : undefined;
 
@@ -178,6 +290,32 @@ export class RedditAPI {
       return { posts: [], afterToken: "" };
     }
 
+    // For global ("All Reddit") search, PullPush supports unscoped full-text search across all subreddits.
+    if (!opts.subreddit) {
+      try {
+        const pp = await this.searchPullPush(q, opts, totalLimit, afterFilter);
+        if (pp.posts.length > 0 || opts.after) {
+          return pp;
+        }
+      } catch (err) {
+        if (err instanceof RateLimitError) throw err;
+        // Fall through to Arctic Shift subreddit-matched search below.
+      }
+    }
+
+    let subs: string[];
+    if (opts.subreddit) {
+      subs = opts.subreddit
+        .split("+")
+        .map((s) => s.trim())
+        .filter(Boolean);
+    } else {
+      const firstWord = q.split(/\s+/)[0].replace(/[^a-zA-Z0-9_]/g, "");
+      const matched = firstWord ? await this.searchSubreddits(firstWord).catch(() => []) : [];
+      subs = [matched[0]?.name || "AskReddit"];
+    }
+
+    const perSubLimit = subs.length > 1 ? Math.max(8, Math.ceil(totalLimit / subs.length)) : totalLimit;
     const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
     const posts: RedditPost[] = [];
     let lastErr: unknown = null;
@@ -224,6 +362,14 @@ export class RedditAPI {
       }
     }
 
+    if (posts.length === 0 && opts.subreddit && !opts.after) {
+      try {
+        return await this.searchPullPush(q, opts, totalLimit, afterFilter);
+      } catch {
+        // Keep Arctic Shift result/error if PullPush also fails.
+      }
+    }
+
     if (posts.length === 0 && lastErr) {
       if (opts.after && !(lastErr instanceof RateLimitError)) {
         return { posts: [], afterToken: "" };
@@ -231,18 +377,20 @@ export class RedditAPI {
       throw lastErr;
     }
 
-    if (opts.sort === "top") {
-      posts.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
-    } else {
-      posts.sort((a, b) => (b.created_utc ?? 0) - (a.created_utc ?? 0));
-    }
-
     const oldest = posts.reduce(
       (min, p) => (typeof p.created_utc === "number" && p.created_utc < min ? p.created_utc : min),
       Infinity
     );
+    const visible = posts.filter((p) => !isRemovedPost(p));
+
+    if (opts.sort === "top") {
+      visible.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    } else {
+      visible.sort((a, b) => (b.created_utc ?? 0) - (a.created_utc ?? 0));
+    }
+
     return {
-      posts: posts.slice(0, totalLimit),
+      posts: visible.slice(0, totalLimit),
       afterToken: Number.isFinite(oldest) && posts.length > 0 ? String(oldest) : "",
     };
   }
@@ -272,6 +420,23 @@ export class RedditAPI {
       return null;
     }
   }
+}
+
+function minCreatedUtc(posts: RedditPost[]): number {
+  return posts.reduce(
+    (min, p) => (typeof p.created_utc === "number" && p.created_utc < min ? p.created_utc : min),
+    Infinity
+  );
+}
+
+function isRemovedPost(p: RedditPost): boolean {
+  if (!p) return true;
+  if (p.removed_by_category || p.removed_by || p.banned_by) return true;
+  if (p.selftext === "[removed]" || p.selftext === "[deleted]") return true;
+  const title = typeof p.title === "string" ? p.title.trim().toLowerCase() : "";
+  if (title === "[ removed by reddit ]" || title === "[deleted by user]") return true;
+  if (p.author === "[deleted]" && !p.url) return true;
+  return false;
 }
 
 function toSubInfo(d: any): SubInfo {

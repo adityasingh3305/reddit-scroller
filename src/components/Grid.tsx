@@ -14,7 +14,6 @@ import {
   fmtDuration,
   fmtScore,
   gridThumb,
-  gridThumbLow,
   timeAgo,
   type MediaInfo,
 } from "../lib/media";
@@ -35,35 +34,85 @@ import {
 const CAN_HOVER =
   typeof window === "undefined" ? false : window.matchMedia("(hover: hover)").matches;
 
-/** Full-HD thumbnail layers with a blurred low-res rung while it loads. */
-function ThumbLayers({ full, low }: { full: string; low?: string }) {
+const isRedditMediaUrl = (u?: string) => !!u && /redd\.it|redditmedia\.com/i.test(u);
+
+const isDeletedPlaceholder = (el: HTMLImageElement) =>
+  (el.naturalWidth === 130 && el.naturalHeight === 60) ||
+  (el.naturalWidth === 161 && el.naturalHeight === 81);
+
+/** Crisp grid thumbnail loader with cache check, original fallback, and deleted-image detection. */
+function ThumbLayers({
+  full,
+  fallback,
+  onDead,
+  hideOnError = false,
+}: {
+  full: string;
+  fallback?: string;
+  onDead?: () => void;
+  hideOnError?: boolean;
+}) {
+  const [src, setSrc] = useState(full);
   const [loaded, setLoaded] = useState(false);
-  const hasLow = !!low && low !== full;
+  const imgRef = useRef<HTMLImageElement>(null);
+  const prevFullRef = useRef(full);
+  const firedRef = useRef(false);
+
+  if (prevFullRef.current !== full) {
+    prevFullRef.current = full;
+    setSrc(full);
+    setLoaded(false);
+    firedRef.current = false;
+  }
+
+  const fireDead = () => {
+    if (!firedRef.current) {
+      firedRef.current = true;
+      onDead?.();
+    }
+  };
+
+  useEffect(() => {
+    const el = imgRef.current;
+    if (!el || !el.complete) return;
+    if (el.naturalWidth > 0) {
+      if (isDeletedPlaceholder(el)) fireDead();
+      else setLoaded(true);
+    } else {
+      if (fallback && src !== fallback) {
+        setSrc(fallback);
+      } else if (hideOnError) {
+        fireDead();
+      }
+    }
+  }, [src, fallback, hideOnError]);
+
   return (
-    <>
-      {hasLow && (
-        <img
-          src={low}
-          alt=""
-          loading="lazy"
-          draggable={false}
-          aria-hidden
-          className={`absolute inset-0 h-full w-full scale-110 select-none object-cover blur-lg transition-opacity duration-700 ${
-            loaded ? "opacity-0" : "opacity-100"
-          }`}
-        />
-      )}
-      <img
-        src={full}
-        alt=""
-        loading="lazy"
-        draggable={false}
-        onLoad={() => setLoaded(true)}
-        className={`absolute inset-0 h-full w-full select-none object-cover transition-all duration-700 group-hover:scale-[1.04] ${
-          loaded ? "opacity-100 blur-0" : hasLow ? "opacity-0 blur-sm" : "opacity-0"
-        }`}
-      />
-    </>
+    <img
+      ref={imgRef}
+      src={src}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      onLoad={(e) => {
+        if (isDeletedPlaceholder(e.currentTarget)) {
+          fireDead();
+          return;
+        }
+        setLoaded(true);
+      }}
+      onError={() => {
+        if (fallback && src !== fallback) {
+          setSrc(fallback);
+          return;
+        }
+        if (hideOnError) fireDead();
+      }}
+      className={`absolute inset-0 h-full w-full select-none object-cover transition-opacity duration-200 group-hover:scale-[1.04] ${
+        loaded ? "opacity-100" : "opacity-0"
+      }`}
+    />
   );
 }
 
@@ -161,6 +210,7 @@ interface HomeGridProps {
   error: string | null;
   onRetry: () => void;
   onOpen: (index: number) => void;
+  onMediaDead?: (postId: string) => void;
   emptyTitle?: string;
   emptyHint?: string;
 }
@@ -170,11 +220,13 @@ function GridCard({
   media,
   index,
   onOpen,
+  onMediaDead,
 }: {
   post: RedditPost;
   media: MediaInfo | null;
   index: number;
   onOpen: (i: number) => void;
+  onMediaDead?: (postId: string) => void;
 }) {
   const [hover, setHover] = useState(false);
   const [frame, setFrame] = useState(0);
@@ -188,15 +240,18 @@ function GridCard({
   const base = useMemo(() => {
     if (isGallery) {
       const f = items[0];
-      return {
-        url: f.kind === "video" ? f.previewUrl || f.displayUrl : f.source,
-        low: f.previewUrl,
-        w: f.w,
-        h: f.h,
-      };
+      const url = f.kind === "video" ? f.previewUrl || f.displayUrl : f.displayUrl || f.source;
+      const fallback = f.kind === "image" && f.source !== url ? f.source : undefined;
+      return { url, fallback, w: f.w, h: f.h };
     }
     const t = gridThumb(media, post);
-    return { url: t?.url, low: gridThumbLow(media), w: t?.w, h: t?.h };
+    const fallback =
+      t?.url && media?.kind === "image" && media.src !== t.url
+        ? media.src
+        : t?.url && media?.kind === "video" && media.poster && media.poster !== t.url
+          ? media.poster
+          : undefined;
+    return { url: t?.url, fallback, w: t?.w, h: t?.h };
   }, [isGallery, items, media, post]);
 
   const ratio = clampRatio(base.w, base.h) ?? (media?.kind === "video" ? 16 / 10 : 1);
@@ -252,7 +307,7 @@ function GridCard({
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
     >
-      <div className="relative overflow-hidden rounded-xl border border-ink-700/70 bg-ink-850 transition-all duration-300 group-hover:-translate-y-0.5 group-hover:border-ember-500/60 group-hover:shadow-[0_14px_36px_-14px_rgba(0,0,0,0.8)]">
+      <div className="relative overflow-hidden rounded-none border border-ink-700/70 bg-ink-850 transition-all duration-300 group-hover:-translate-y-0.5 group-hover:border-white/30">
         <div className="relative w-full overflow-hidden" style={{ aspectRatio: String(ratio) }}>
           {isGallery ? (
             /* every frame stays mounted and stacked; the active one crossfades
@@ -271,7 +326,11 @@ function GridCard({
                   {g.kind === "video" ? (
                     g.previewUrl ? (
                       <>
-                        <ThumbLayers full={g.previewUrl} low={g.previewUrl || undefined} />
+                        <ThumbLayers
+                          full={g.previewUrl}
+                          hideOnError={isRedditMediaUrl(g.previewUrl)}
+                          onDead={i === 0 ? () => onMediaDead?.(post.id) : undefined}
+                        />
                         {CAN_HOVER && hover && isActive && frameMediaMap.get(i) && (
                           <HoverVideo media={frameMediaMap.get(i)!} />
                         )}
@@ -282,13 +341,23 @@ function GridCard({
                       </div>
                     )
                   ) : (
-                    <ThumbLayers full={g.source} low={g.previewUrl || undefined} />
+                    <ThumbLayers
+                      full={g.displayUrl || g.source}
+                      fallback={g.displayUrl && g.source !== g.displayUrl ? g.source : undefined}
+                      hideOnError={isRedditMediaUrl(g.displayUrl || g.source)}
+                      onDead={i === 0 ? () => onMediaDead?.(post.id) : undefined}
+                    />
                   )}
                 </div>
               );
             })
           ) : base.url ? (
-            <ThumbLayers full={base.url} low={base.low} />
+            <ThumbLayers
+              full={base.url}
+              fallback={base.fallback}
+              hideOnError={isRedditMediaUrl(base.url)}
+              onDead={() => onMediaDead?.(post.id)}
+            />
           ) : (
             <div className="grid h-full w-full place-items-center text-fog-600">
               <IconLink className="h-6 w-6" />
@@ -310,7 +379,7 @@ function GridCard({
         )}
 
         {hostLabel && (
-          <span className="absolute bottom-2 left-2 z-10 rounded border border-ember-500/25 bg-ink-950/75 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.08em] text-ember-300 backdrop-blur-sm">
+          <span className="absolute bottom-2 left-2 z-10 rounded border border-white/20 bg-ink-950/75 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.08em] text-ember-300 backdrop-blur-sm">
             {hostLabel}
           </span>
         )}
@@ -354,14 +423,14 @@ function GridCard({
             <button
               onClick={step(-1)}
               aria-label="Previous frame"
-              className="absolute left-1.5 top-1/2 z-20 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full border border-white/10 bg-ink-950/70 text-fog-100 opacity-0 backdrop-blur-sm transition-all duration-200 group-hover:opacity-100 hover:border-ember-500 hover:bg-ember-500 hover:text-ink-950 active:scale-90 [@media(pointer:coarse)]:opacity-80"
+              className="absolute left-1.5 top-1/2 z-20 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full border border-white/10 bg-ink-950/70 text-fog-100 opacity-0 backdrop-blur-sm transition-all duration-200 group-hover:opacity-100 hover:border-white/30 hover:bg-ember-500 hover:text-ink-950 active:scale-90 [@media(pointer:coarse)]:opacity-80"
             >
               <IconChevronLeft className="h-3.5 w-3.5" />
             </button>
             <button
               onClick={step(1)}
               aria-label="Next frame"
-              className="absolute right-1.5 top-1/2 z-20 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full border border-white/10 bg-ink-950/70 text-fog-100 opacity-0 backdrop-blur-sm transition-all duration-200 group-hover:opacity-100 hover:border-ember-500 hover:bg-ember-500 hover:text-ink-950 active:scale-90 [@media(pointer:coarse)]:opacity-80"
+              className="absolute right-1.5 top-1/2 z-20 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full border border-white/10 bg-ink-950/70 text-fog-100 opacity-0 backdrop-blur-sm transition-all duration-200 group-hover:opacity-100 hover:border-white/30 hover:bg-ember-500 hover:text-ink-950 active:scale-90 [@media(pointer:coarse)]:opacity-80"
             >
               <IconChevronRight className="h-3.5 w-3.5" />
             </button>
@@ -496,7 +565,7 @@ function buildColumns(
 function SkeletonBlock({ aspect }: { aspect: string }) {
   return (
     <div className="anim-fade">
-      <div className="skeleton rounded-xl" style={{ aspectRatio: aspect.replace("/", " / ") }} />
+      <div className="skeleton rounded-none" style={{ aspectRatio: aspect.replace("/", " / ") }} />
       <div className="skeleton mt-2 h-3.5 w-4/5 rounded" />
       <div className="skeleton mt-1.5 h-3 w-1/2 rounded" />
     </div>
@@ -510,6 +579,7 @@ export function HomeGrid({
   error,
   onRetry,
   onOpen,
+  onMediaDead,
   emptyTitle,
   emptyHint,
 }: HomeGridProps) {
@@ -583,6 +653,7 @@ export function HomeGrid({
                 media={item.media ?? null}
                 index={item.gi!}
                 onOpen={onOpen}
+                onMediaDead={onMediaDead}
               />
             ) : (
               <SkeletonBlock key={item.key} aspect={item.aspect!} />

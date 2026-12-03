@@ -25,7 +25,7 @@ function Toggle({
       className="flex w-full items-center gap-3 rounded-lg border border-ink-700 bg-ink-850 px-3.5 py-3 text-left transition-colors hover:border-ink-600"
     >
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-semibold text-fog-100">{label}</span>
+        <span className="block text-sm font-bold text-fog-100">{label}</span>
         <span className="block text-xs text-fog-500">{hint}</span>
       </span>
       <span
@@ -80,7 +80,7 @@ export function FilterModal({
       onClick={onClose}
     >
       <div
-        className="anim-pop w-full max-w-md rounded-xl border border-ink-700 bg-ink-900 p-5 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.9)]"
+        className="anim-pop w-full max-w-md rounded-none border border-ink-700 bg-ink-900 p-5 shadow-(--shadow-overlay-xl)"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -113,7 +113,7 @@ export function FilterModal({
               onKeyDown={(e) => e.key === "Enter" && addDraft()}
               placeholder="type a subreddit, press enter"
               spellCheck={false}
-              className="h-9 min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-850 px-3 font-mono text-[13px] text-fog-100 outline-none transition-colors placeholder:text-fog-600 focus:border-ember-500/70"
+              className="h-9 min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-850 px-3 font-mono text-[13px] text-fog-100 outline-none transition-colors placeholder:text-fog-600 focus:border-white/60"
             />
             <button
               onClick={addDraft}

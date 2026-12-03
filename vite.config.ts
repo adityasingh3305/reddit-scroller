@@ -16,16 +16,4 @@ export default defineConfig({
       "@": path.resolve(__dirname, "src"),
     },
   },
-  server: {
-    proxy: {
-      "/api/reddit": {
-        target: "https://www.reddit.com",
-        changeOrigin: true,
-        rewrite: (p) => p.replace(/^\/api\/reddit/, ""),
-        headers: {
-          "User-Agent": "Mozilla/5.0 (compatible; ScrollerApp/1.0)",
-        },
-      },
-    },
-  },
 });

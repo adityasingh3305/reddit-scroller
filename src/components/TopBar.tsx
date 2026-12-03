@@ -213,12 +213,12 @@ export function TopBar({
       {/* row 1 — brand / search / sorts / filters */}
       <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-2.5 px-3 md:gap-4 md:px-6">
         <div className="flex shrink-0 items-center gap-2.5">
-          <span className="grid h-8 w-8 place-items-center rounded-lg bg-ember-500 text-ink-950 shadow-[0_0_24px_rgba(255,77,36,0.35)] transition-transform duration-300 hover:rotate-6">
+          <span className="grid h-8 w-8 place-items-center rounded-full bg-ember-500 text-ink-950 transition-transform duration-300 hover:rotate-6">
             <LogoMark />
           </span>
           <div className="hidden leading-none sm:block">
-            <p className="font-display text-[15px] font-extrabold tracking-tight">SCROLLER</p>
-            <p className="mt-0.5 font-mono text-[9px] uppercase tracking-[0.14em] text-fog-500">
+            <p className="font-display text-[15px] font-extrabold tracking-[-0.04em]">ScrollX</p>
+            <p className="mt-0.5 font-mono text-[9px] font-bold uppercase tracking-[0.1em] text-fog-500">
               reddit reel reader
             </p>
           </div>
@@ -226,7 +226,7 @@ export function TopBar({
 
         {/* search */}
         <div ref={searchRef} className="relative ml-1 min-w-0 flex-1 md:max-w-md">
-          <div className="flex h-9 items-center gap-2 rounded-lg border border-ink-700 bg-ink-900 px-2 transition-colors focus-within:border-ember-500/70 md:px-3">
+          <div className="flex h-9 items-center gap-2 rounded-lg border border-ink-700 bg-ink-900 px-2 transition-colors focus-within:border-white/60 md:px-3">
             <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-ink-700 bg-ink-950 p-0.5">
               <button
                 onClick={() => onSearchMode("subs")}
@@ -272,7 +272,7 @@ export function TopBar({
           </div>
 
           {open && (searchMode === "subs" ? normalizeSub(query) : query.trim()) && (
-            <div className="anim-pop absolute inset-x-0 top-full z-50 mt-2 overflow-hidden rounded-lg border border-ink-700 bg-ink-850 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.8)]">
+            <div className="anim-pop absolute inset-x-0 top-full z-50 mt-2 overflow-hidden rounded-lg border border-ink-700 bg-ink-850 shadow-(--shadow-overlay-sm)">
               {searchMode === "posts" && !searching && (
                 <p className="border-b border-ink-800 px-3.5 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-fog-600">
                   ↵ search all reddit · click a post to open it
@@ -314,7 +314,7 @@ export function TopBar({
                           </span>
                         )}
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[13px] font-semibold text-fog-100">
+                          <span className="block truncate text-[13px] font-bold text-fog-100">
                             r/{s.name}
                           </span>
                           <span className="block truncate text-[11px] text-fog-500">
@@ -361,7 +361,7 @@ export function TopBar({
                             </span>
                           )}
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[13px] font-semibold text-fog-100">
+                            <span className="block truncate text-[13px] font-bold text-fog-100">
                               {p.title}
                             </span>
                             <span className="mt-0.5 flex items-center gap-2.5 font-mono text-[10px] text-fog-500">
@@ -391,9 +391,9 @@ export function TopBar({
             <button
               key={key}
               onClick={() => onSort(key)}
-              className={`flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-semibold transition-all active:scale-95 sm:px-2.5 ${
+              className={`flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-bold transition-all active:scale-95 sm:px-2.5 ${
                 sort === key
-                  ? "bg-ember-500 text-ink-950 shadow-[0_0_16px_rgba(255,77,36,0.35)]"
+                  ? "bg-ember-500 text-ink-950"
                   : "text-fog-300 hover:bg-ink-800 hover:text-fog-100"
               }`}
             >
@@ -412,7 +412,7 @@ export function TopBar({
                 <IconChevronDown className="h-3 w-3" />
               </button>
               {timeMenu && (
-                <div className="anim-pop absolute right-0 top-full z-50 mt-1.5 w-28 rounded-lg border border-ink-700 bg-ink-850 p-1 shadow-[0_16px_40px_-10px_rgba(0,0,0,0.8)]">
+                <div className="anim-pop absolute right-0 top-full z-50 mt-1.5 w-28 rounded-lg border border-ink-700 bg-ink-850 p-1 shadow-(--shadow-overlay-sm)">
                   {TOP_TIMES.map((t) => (
                     <button
                       key={t}
@@ -421,7 +421,7 @@ export function TopBar({
                         setTimeMenu(false);
                       }}
                       className={`block w-full rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-ink-800 ${
-                        t === topTime ? "font-semibold text-ember-400" : "text-fog-300"
+                        t === topTime ? "font-bold text-ember-400" : "text-fog-300"
                       }`}
                     >
                       {t === "all" ? "all time" : `past ${t}`}
@@ -458,7 +458,7 @@ export function TopBar({
                 <button
                   key={part}
                   onClick={() => onSubreddit(part)}
-                  className="rounded-md border border-ink-700 bg-ink-850 px-2 py-1 font-mono text-[11px] text-fog-300 transition-colors hover:border-ember-500/60 hover:text-ember-400"
+                  className="rounded-md border border-ink-700 bg-ink-850 px-2 py-1 font-mono text-[11px] text-fog-300 transition-colors hover:border-white/30 hover:text-ember-400"
                 >
                   r/{part}
                 </button>
@@ -521,7 +521,7 @@ export function TopBar({
             <button
               onClick={onShuffle}
               title="Random subreddit"
-              className="grid h-7 w-7 place-items-center rounded-md border border-ink-700 bg-ink-850 text-fog-300 transition-all hover:border-ember-500/60 hover:text-ember-400 active:scale-90"
+              className="grid h-7 w-7 place-items-center rounded-md border border-ink-700 bg-ink-850 text-fog-300 transition-all hover:border-white/30 hover:text-ember-400 active:scale-90"
             >
               <IconDice className="h-4 w-4" />
             </button>

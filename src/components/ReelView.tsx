@@ -246,7 +246,7 @@ const galleryArrowCls = (disabled: boolean, side: "left" | "right") =>
   } ${
     disabled
       ? "cursor-default border-white/5 bg-black/20 text-white/15"
-      : "border-white/15 bg-black/50 text-white hover:scale-105 hover:border-ember-500 hover:bg-ember-500 hover:text-ink-950 active:scale-90"
+      : "border-white/15 bg-black/50 text-white hover:scale-105 hover:border-white/30 hover:bg-ember-500 hover:text-ink-950 active:scale-90"
   }`;
 
 function GallerySlide({ media, active }: { media: MediaInfo; active: boolean }) {
@@ -339,7 +339,7 @@ function GallerySlide({ media, active }: { media: MediaInfo; active: boolean }) 
       {/* frame counter + media chips */}
       <div className="absolute right-3 top-16 z-10 flex items-center gap-2 md:top-5">
         {current?.kind === "video" && (
-          <span className="flex items-center gap-1 rounded-md border border-ember-500/30 bg-black/55 px-2 py-0.5 font-mono text-[11px] text-ember-400 backdrop-blur-sm">
+          <span className="flex items-center gap-1 rounded-md border border-white/20 bg-black/55 px-2 py-0.5 font-mono text-[11px] text-ember-400 backdrop-blur-sm">
             <IconPlay className="h-2.5 w-2.5" />
             video
           </span>
@@ -409,7 +409,7 @@ function LinkSlide({ post, media }: { post: RedditPost; media: MediaInfo | null 
   }
   return (
     <div className="grid h-full w-full place-items-center p-6">
-      <div className="w-full max-w-sm rounded-xl border border-white/10 bg-white/[0.06] p-6 text-center backdrop-blur-sm">
+      <div className="w-full max-w-sm rounded-none border border-white/10 bg-white/[0.06] p-6 text-center backdrop-blur-sm">
         <span className="mx-auto grid h-12 w-12 place-items-center rounded-full border border-white/10 bg-white/10 text-ember-400">
           <IconLink className="h-5 w-5" />
         </span>
@@ -591,7 +591,7 @@ function Slide({
             </span>
           ) : null}
         </p>
-        <h2 className="mt-1.5 line-clamp-2 max-w-2xl text-[15px] font-semibold leading-snug text-white md:text-base">
+        <h2 className="mt-1.5 line-clamp-2 max-w-2xl text-[15px] font-bold leading-snug text-white md:text-base">
           {post.title}
         </h2>
         {post.link_flair_text && (
@@ -796,7 +796,7 @@ export function ReelView({
         {exhausted && posts.length > 0 && (
           <div className="grid h-dvh snap-start place-items-center bg-black px-6">
             <div className="text-center">
-              <span className="mx-auto grid h-12 w-12 place-items-center rounded-full border border-ember-500/40 bg-ember-500/10 text-ember-400">
+              <span className="mx-auto grid h-12 w-12 place-items-center rounded-full border border-white/20 bg-ember-500/10 text-ember-400">
                 <IconPlay className="h-5 w-5" />
               </span>
               <h2 className="mt-4 font-display text-2xl font-extrabold tracking-tight text-white">

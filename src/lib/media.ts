@@ -184,28 +184,31 @@ export function thumbnailFor(post: RedditPost): { url: string; w: number; h: num
 }
 
 /**
- * Grid thumbnail source — full-HD: the original image / gallery source,
- * or the largest preview rung for videos.
+ * Grid thumbnail source — mid-res fast preview (`displayUrl`, ~640px)
+ * so masonry cards load quickly while ReelView retains the full original.
  */
 export function gridThumb(
   media: MediaInfo | null,
   post: RedditPost
 ): { url: string; w?: number; h?: number } | null {
   if (media?.kind === "image") {
-    return { url: media.src, w: media.w, h: media.h };
+    return { url: media.displayUrl || media.src, w: media.w, h: media.h };
   }
   if (media?.kind === "gallery") {
     const first = media.gallery?.[0];
     if (first) {
       /* video frames: use the thumbnail rung — `source` there is an mp4, not an image */
-      const url = first.kind === "video" ? first.previewUrl || first.displayUrl : first.source;
+      const url =
+        first.kind === "video"
+          ? first.previewUrl || first.displayUrl
+          : first.displayUrl || first.source;
       return { url, w: first.w, h: first.h };
     }
   }
   if (media?.kind === "video") {
     const r: any[] = post.preview?.images?.[0]?.resolutions ?? [];
-    const top = r.length ? r[r.length - 1] : null;
-    if (top?.url) return { url: cleanUrl(top.url), w: top.width, h: top.height };
+    const pick = r[3] ?? r[2] ?? (r.length ? r[r.length - 1] : null);
+    if (pick?.url) return { url: cleanUrl(pick.url), w: pick.width, h: pick.height };
     if (media.poster) return { url: media.poster, w: media.w, h: media.h };
   }
   const t = thumbnailFor(post);
@@ -224,8 +227,8 @@ export function gridThumbLow(media: MediaInfo | null): string | undefined {
 
 /**
  * Ordered playback ladder for a media object: primary source first, then
- * every alternate <source> — with v.redd.it DASH urls expanded into a
- * 1080→240 rendition ladder. Shared by the reel player and grid previews.
+ * every alternate <source> — with v.redd.it DASH/CMAF urls expanded into a
+ * rendition ladder. Shared by the reel player and grid previews.
  */
 export function buildSourceList(media: MediaInfo): string[] {
   const list: string[] = [];
@@ -235,9 +238,14 @@ export function buildSourceList(media: MediaInfo): string[] {
   const expand = (raw?: string) => {
     if (!raw) return;
     const u = cleanUrl(raw);
-    const dash = u.match(/^(https:\/\/v\.redd\.it\/[^/]+\/)DASH_\d+\.mp4/);
-    if (dash) {
-      for (const n of [1080, 720, 480, 360, 240]) push(`${dash[1]}DASH_${n}.mp4`);
+    const match = u.match(/^(https:\/\/v\.redd\.it\/[^/]+\/)(DASH|CMAF)_(\d+)\.mp4(.*)$/);
+    if (match) {
+      const [, base, fmt, resStr, qs] = match;
+      const maxRes = Number(resStr) || 1080;
+      push(u);
+      for (const n of [1080, 720, 480, 360, 240]) {
+        if (n <= maxRes) push(`${base}${fmt}_${n}.mp4${qs}`);
+      }
     } else {
       push(u);
     }
@@ -254,7 +262,7 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
   const domain: string = post.domain ?? "";
   const rvp = post.preview?.reddit_video_preview;
 
-  /* 1 — v.redd.it / native reddit video → DASH_1080 + HLS */
+  /* 1 — v.redd.it / native reddit video → DASH/CMAF + HLS (or preview.redd.it mp4) */
   const rv =
     post.media?.reddit_video ??
     post.secure_media?.reddit_video ??
@@ -262,13 +270,17 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
     post.crosspost_parent_list?.[0]?.secure_media?.reddit_video;
   if (domain === "v.redd.it" || (post.is_video && rv)) {
     if (!rv) return null;
-    const dashId = String(rv.fallback_url ?? "").split("/")[3];
-    const bestSource = dashId
-      ? `https://v.redd.it/${dashId}/DASH_1080.mp4`
-      : cleanUrl(rv.fallback_url);
+    const fallback = cleanUrl(rv.fallback_url);
+    const vMatch = fallback.match(/^(https:\/\/v\.redd\.it\/[^/]+\/)(DASH|CMAF)_(\d+)\.mp4/);
+    const bestSource = vMatch ? `${vMatch[1]}${vMatch[2]}_${vMatch[3]}.mp4` : fallback;
+    const sources: MediaSource[] = [];
+    if (fallback && fallback !== bestSource) {
+      sources.push({ src: fallback, type: "video/mp4" });
+    }
     return {
       kind: "video",
-      src: bestSource,
+      src: bestSource || cleanUrl(rv.hls_url),
+      sources: sources.length ? sources : null,
       hlsSource: rv.hls_url ? cleanUrl(rv.hls_url) : undefined,
       dashSource: rv.dash_url ? cleanUrl(rv.dash_url) : undefined,
       poster: posterFromPreview(post),
@@ -296,7 +308,7 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
     };
   }
 
-  /* 3 — Redgifs: audio preview first, then oembed id → mobile mp4.
+  /* 3 — Redgifs: audio preview first, then oembed id → mobile mp4 + reddit preview fallback.
      Reddit's preview HLS of a redgifs link is a silent transcode, so it is
      only used as the adaptive stream when it actually carries audio —
      otherwise audio comes from the mp4 ladder + the signed API resolve. */
@@ -322,14 +334,16 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
     const sources: MediaSource[] = [];
     if (id) sources.push({ src: `https://media.redgifs.com/${id}-mobile.mp4`, type: "video/mp4" });
     if (rvp?.fallback_url) sources.push({ src: cleanUrl(rvp.fallback_url), type: "video/mp4" });
-    if (sources.length) {
+    if (sources.length || rvp?.hls_url) {
       return {
         kind: "video",
-        src: sources[0].src,
-        sources,
+        src: sources[0]?.src ?? cleanUrl(rvp?.hls_url),
+        sources: sources.length ? sources : null,
+        hlsSource: (hasAudio || !rvp?.fallback_url) && rvp?.hls_url ? cleanUrl(rvp.hls_url) : undefined,
         poster,
-        w: o?.width,
-        h: o?.height,
+        w: o?.width ?? rvp?.width,
+        h: o?.height ?? rvp?.height,
+        duration: rvp?.duration,
         externalUrl: url,
         redgifsId: id ?? undefined,
       };
@@ -338,30 +352,60 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
        oembed / link-post checks below, exactly like the original pipeline */
   }
 
-  /* 4 — generic oembed video (often a redgifs id in disguise) */
+  /* 4 — generic oembed video (Redgifs in disguise vs external embeds like YouTube) */
   if (post.media?.oembed?.type === "video") {
     const o = post.media.oembed;
-    const id = extractRedgifsId(o.thumbnail_url);
-    const hasAudio = postHasAudio(post);
-    const poster =
-      posterFromPreview(post) ??
-      (id ? `https://media.redgifs.com/${id}-mobile.jpg` : undefined);
-    const sources: MediaSource[] = [];
-    if (id) sources.push({ src: `https://media.redgifs.com/${id}-mobile.mp4`, type: "video/mp4" });
-    if (rvp?.fallback_url) sources.push({ src: cleanUrl(rvp.fallback_url), type: "video/mp4" });
-    return {
-      kind: "video",
-      src: id ? `https://media.redgifs.com/${id}-mobile.mp4` : cleanUrl(rvp?.fallback_url ?? ""),
-      /* only attach the preview HLS when it carries an audio track */
-      hlsSource: hasAudio && rvp?.hls_url ? cleanUrl(rvp.hls_url) : undefined,
-      sources: sources.length ? sources : null,
-      poster,
-      w: o.width,
-      h: o.height,
-      duration: rvp?.duration,
-      externalUrl: url,
-      redgifsId: id ?? undefined,
-    };
+    const isRedgifsOembed =
+      String(o.provider_name ?? "").toLowerCase().includes("redgifs") ||
+      String(o.thumbnail_url ?? "").includes("redgifs.com") ||
+      url.includes("redgifs.com");
+
+    if (isRedgifsOembed) {
+      const id = extractRedgifsId(o.thumbnail_url ?? url);
+      const hasAudio = postHasAudio(post);
+      const poster =
+        posterFromPreview(post) ??
+        (id ? `https://media.redgifs.com/${id}-mobile.jpg` : undefined);
+      const sources: MediaSource[] = [];
+      if (id) sources.push({ src: `https://media.redgifs.com/${id}-mobile.mp4`, type: "video/mp4" });
+      if (rvp?.fallback_url) sources.push({ src: cleanUrl(rvp.fallback_url), type: "video/mp4" });
+      return {
+        kind: "video",
+        src: id ? `https://media.redgifs.com/${id}-mobile.mp4` : cleanUrl(rvp?.fallback_url ?? ""),
+        hlsSource: (hasAudio || !rvp?.fallback_url) && rvp?.hls_url ? cleanUrl(rvp.hls_url) : undefined,
+        sources: sources.length ? sources : null,
+        poster,
+        w: o.width,
+        h: o.height,
+        duration: rvp?.duration,
+        externalUrl: url,
+        redgifsId: id ?? undefined,
+      };
+    }
+
+    if (rvp?.fallback_url) {
+      return {
+        kind: "video",
+        src: cleanUrl(rvp.fallback_url),
+        hlsSource: rvp.hls_url ? cleanUrl(rvp.hls_url) : undefined,
+        poster: posterFromPreview(post) ?? (o.thumbnail_url ? cleanUrl(o.thumbnail_url) : undefined),
+        w: rvp.width || o.thumbnail_width || o.width,
+        h: rvp.height || o.thumbnail_height || o.height,
+        duration: rvp.duration,
+        externalUrl: url,
+      };
+    }
+
+    const thumb = posterFromPreview(post) ?? (o.thumbnail_url ? cleanUrl(o.thumbnail_url) : "");
+    if (thumb) {
+      return {
+        kind: "external",
+        src: thumb,
+        w: o.thumbnail_width || o.width,
+        h: o.thumbnail_height || o.height,
+        externalUrl: url,
+      };
+    }
   }
 
   /* 5 — image post whose gif has an encoded mp4 variant */

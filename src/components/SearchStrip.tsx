@@ -26,7 +26,7 @@ const segCls = (on: boolean) =>
   }`;
 
 const selectCls =
-  "h-7 rounded-md border border-ink-700 bg-ink-900 px-2 font-mono text-[11px] text-fog-100 outline-none transition-colors hover:border-ink-600 focus:border-ember-500/70";
+  "h-7 rounded-md border border-ink-700 bg-ink-900 px-2 font-mono text-[11px] text-fog-100 outline-none transition-colors hover:border-ink-600 focus:border-white/60";
 
 /** Active-search status bar: query, scope, sort/time, live count, clear. */
 export function SearchStrip({
@@ -43,7 +43,7 @@ export function SearchStrip({
   onClear,
 }: SearchStripProps) {
   return (
-    <div className="anim-fade mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-ember-500/25 bg-ember-500/[0.05] px-3.5 py-2.5">
+    <div className="anim-fade mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-none border border-white/20 bg-ember-500/[0.05] px-3.5 py-2.5">
       <span className="flex min-w-0 items-center gap-2">
         <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-ember-500 text-ink-950">
           <IconSearch className="h-3.5 w-3.5" />
@@ -98,7 +98,7 @@ export function SearchStrip({
 
       <button
         onClick={onClear}
-        className="flex h-7 items-center gap-1.5 rounded-md border border-ink-700 bg-ink-900 px-2.5 font-mono text-[11px] text-fog-300 transition-all hover:border-ember-500/60 hover:text-ember-400 active:scale-95"
+        className="flex h-7 items-center gap-1.5 rounded-md border border-ink-700 bg-ink-900 px-2.5 font-mono text-[11px] text-fog-300 transition-all hover:border-white/30 hover:text-ember-400 active:scale-95"
         title="Back to the subreddit feed"
       >
         <IconX className="h-3.5 w-3.5" />

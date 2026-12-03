@@ -26,9 +26,9 @@ export function useToasts(): {
 }
 
 const DOT: Record<ToastKind, string> = {
-  info: "bg-peri-400",
-  error: "bg-ember-500",
-  success: "bg-moss-400",
+  info: "bg-fog-500",
+  error: "border-2 border-white bg-transparent",
+  success: "bg-white",
 };
 
 export function ToastStack({ toasts }: { toasts: ToastItem[] }) {
@@ -37,9 +37,9 @@ export function ToastStack({ toasts }: { toasts: ToastItem[] }) {
       {toasts.map((t) => (
         <div
           key={t.id}
-          className="anim-toast flex h-10 items-center gap-2.5 rounded-lg border border-ink-700 bg-ink-850/95 px-3.5 text-[13px] font-medium text-fog-100 shadow-[0_12px_32px_-10px_rgba(0,0,0,0.8)] backdrop-blur"
+          className="anim-toast flex h-10 items-center gap-2.5 rounded-lg border border-ink-700 bg-ink-850/95 px-3.5 text-[13px] font-medium text-fog-100 shadow-(--shadow-overlay-sm) backdrop-blur"
         >
-          <span className={`h-2 w-2 rounded-full ${DOT[t.kind]}`} />
+          <span className={`h-2.5 w-2.5 rounded-full ${DOT[t.kind]}`} />
           {t.msg}
         </div>
       ))}

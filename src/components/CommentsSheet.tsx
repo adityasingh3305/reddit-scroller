@@ -27,7 +27,7 @@ function Thread({ node }: { node: CommentNode }) {
           {node.author}
         </span>
         {node.isOP && (
-          <span className="shrink-0 rounded border border-ember-500/30 bg-ember-500/15 px-1 font-mono text-[9px] font-bold text-ember-400">
+          <span className="shrink-0 rounded border border-white/20 bg-ember-500/15 px-1 font-mono text-[9px] font-bold text-ember-400">
             OP
           </span>
         )}
@@ -130,7 +130,7 @@ export function CommentsSheet({ post, onClose }: { post: RedditPost; onClose: ()
         transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
         transition: dragging ? "none" : "transform 0.32s cubic-bezier(0.25,0.8,0.3,1)",
       }}
-      className="absolute inset-x-0 bottom-0 z-30 flex h-[78%] flex-col rounded-t-2xl border-x border-t border-ink-700 bg-ink-900/[0.985] pb-[env(safe-area-inset-bottom)] shadow-[0_-24px_70px_rgba(0,0,0,0.65)] backdrop-blur-md md:h-[72%]"
+      className="absolute inset-x-0 bottom-0 z-30 flex h-[78%] flex-col rounded-t-none border-x border-t border-ink-700 bg-ink-900/[0.985] pb-[env(safe-area-inset-bottom)] shadow-(--shadow-overlay-sm) backdrop-blur-md md:h-[72%]"
     >
       <span className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-ink-600" />
 
@@ -139,7 +139,7 @@ export function CommentsSheet({ post, onClose }: { post: RedditPost; onClose: ()
           <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-fog-500">
             r/{post.subreddit} · {fmtScore(post.num_comments ?? 0)} comments
           </p>
-          <h3 className="mt-0.5 truncate text-sm font-semibold text-fog-100">{post.title}</h3>
+          <h3 className="mt-0.5 truncate text-sm font-bold text-fog-100">{post.title}</h3>
         </div>
         <select
           value={sort}

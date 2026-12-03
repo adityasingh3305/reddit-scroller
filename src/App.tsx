@@ -86,7 +86,17 @@ export default function App() {
   const [feed, setFeed] = useState<FeedState>(EMPTY_FEED);
   const [reelIndex, setReelIndex] = useState<number | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [deadIds, setDeadIds] = useState<Set<string>>(() => new Set());
   const { toasts, push } = useToasts();
+
+  const markMediaDead = useCallback((id: string) => {
+    setDeadIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  }, []);
 
   const effectiveSort = sort === "top" ? `top?t=${topTime}` : sort;
 
@@ -123,7 +133,7 @@ export default function App() {
             after: page.afterToken,
             loading: false,
             error: null,
-            exhausted: !page.afterToken || page.posts.length === 0,
+            exhausted: !page.afterToken,
           };
         });
       } catch (err) {
@@ -185,6 +195,7 @@ export default function App() {
   const displayPosts = useMemo(
     () =>
       feed.posts.filter((p) => {
+        if (deadIds.has(p.id)) return false;
         if (filters.blacklist.includes(String(p.subreddit).toLowerCase())) return false;
         if (filters.mediaOnly) {
           const m = mediaMap.get(p.id);
@@ -192,7 +203,7 @@ export default function App() {
         }
         return true;
       }),
-    [feed.posts, filters, mediaMap]
+    [feed.posts, deadIds, filters, mediaMap]
   );
 
   /* clicking a dropdown hit jumps straight into the reel once results land */
@@ -221,6 +232,19 @@ export default function App() {
     io.observe(el);
     return () => io.disconnect();
   }, [load]);
+
+  /* If heavy filtering (removed / mediaOnly / dead images) leaves the viewport under-filled,
+     IntersectionObserver won't re-fire while the sentinel stays visible — keep paging until filled. */
+  useEffect(() => {
+    if (feed.loading || feed.error || feed.exhausted || !feed.after) return;
+    if (displayPosts.length === 0 && feed.posts.length >= 240) return;
+    const el = sentinelRef.current;
+    if (!el) return;
+    if (el.getBoundingClientRect().top <= window.innerHeight + 900) {
+      const id = window.setTimeout(() => load(false), 250);
+      return () => window.clearTimeout(id);
+    }
+  }, [feed.loading, feed.error, feed.exhausted, feed.after, feed.posts.length, displayPosts.length, load]);
 
   const shuffle = useCallback(() => {
     const pool = POPULAR_SUBS.filter((s) => s.toLowerCase() !== subreddit.toLowerCase());
@@ -285,6 +309,7 @@ export default function App() {
           error={feed.error}
           onRetry={() => load(true)}
           onOpen={(i) => setReelIndex(i)}
+          onMediaDead={markMediaDead}
           emptyTitle={query ? "No matches" : undefined}
           emptyHint={
             query
@@ -304,7 +329,7 @@ export default function App() {
             </p>
             <button
               onClick={() => load(false)}
-              className="mt-3 h-9 rounded-lg border border-ink-700 bg-ink-850 px-4 text-sm font-semibold text-fog-100 transition-all hover:border-ember-500/60 hover:text-ember-400 active:scale-95"
+              className="mt-3 h-9 rounded-lg border border-ink-700 bg-ink-850 px-4 text-sm font-bold text-fog-100 transition-all hover:border-white/30 hover:text-ember-400 active:scale-95"
             >
               Retry page
             </button>
