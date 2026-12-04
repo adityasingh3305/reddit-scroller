@@ -25,14 +25,11 @@
   --color-fog-600: #888888; /* faint */
 
   /* accent — the brand is white; ember tokens now resolve to the white/neutral ramp */
-  --color-ember-600: #c4c4c4;
   --color-ember-500: #ffffff; /* primary */
   --color-ember-400: #e5e5e5; /* neutral-1 */
   --color-ember-300: #bdbdbd; /* neutral-2 */
 
   /* no semantic status hues in this system — neutrals only */
-  --color-peri-400: #a1a1aa;
-  --color-moss-400: #ffffff;
   --color-gold-400: #e5e5e5;
 
   /* shadows (overlay surfaces only) */
@@ -93,64 +90,45 @@ body {
 
 /* focus ring — white, per the dark theme */
 :focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.6);
+  outline: 2px solid rgba(255, 255, 255, 0.85);
   outline-offset: 2px;
 }
-input:focus-visible,
-textarea:focus-visible {
+
+/* prevent the sticky 102px header from covering focused controls */
+a,
+button,
+input,
+select,
+textarea,
+[tabindex] {
+  scroll-margin-top: 7.25rem;
+}
+
+/* restore tabular digits on numeric counters even with Arial stack */
+.font-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+/* clear nested input focus ring only when its wrapper paints the focus-within ring */
+.search-shell input:focus-visible {
   outline: none;
 }
 
-/* ---------- ScrollX components ---------- */
-
-/* circular icon button: 40px, translucent white, hairline border */
-.sx-icon-btn {
-  display: inline-grid;
-  place-items: center;
-  height: 40px;
-  width: 40px;
-  border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-  transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.2s ease;
-}
-.sx-icon-btn:hover {
-  border-color: rgba(255, 255, 255, 0.3);
-  background: rgba(255, 255, 255, 0.16);
-}
-
-/* small compact icon button: 24px, 4px radius, dim black */
-.sx-icon-btn-sm {
-  display: inline-grid;
-  place-items: center;
-  height: 24px;
-  width: 24px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.3);
-  color: #fff;
-}
-
-/* section gradient from the design system */
-.sx-section-gradient {
-  background-image: linear-gradient(to right bottom, rgba(39, 39, 42, 0.6), rgba(0, 0, 0, 0));
-}
-
-/* display heading: 64px / 0.98 / -3.52px */
-.sx-display {
-  font-size: clamp(40px, 8vw, 64px);
-  font-weight: 700;
-  line-height: 0.98;
-  letter-spacing: -0.055em;
-}
-
-/* uppercase tracked caption */
-.sx-caption {
-  font-size: 11.52px;
-  font-weight: 700;
-  line-height: 1.5;
-  letter-spacing: 0.92px;
-  text-transform: uppercase;
+@media (prefers-reduced-motion: reduce) {
+  .card-reveal,
+  .anim-fade,
+  .anim-pop,
+  .anim-toast,
+  .anim-flash,
+  .live-dot,
+  .skeleton {
+    animation: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* ---------- motion ---------- */
@@ -180,14 +158,6 @@ textarea:focus-visible {
   }
   to {
     opacity: 1;
-    transform: none;
-  }
-}
-@keyframes sheet-up {
-  from {
-    transform: translateY(100%);
-  }
-  to {
     transform: none;
   }
 }
@@ -242,9 +212,6 @@ textarea:focus-visible {
 .anim-pop {
   animation: pop 0.28s cubic-bezier(0.2, 0.7, 0.3, 1) both;
 }
-.anim-sheet {
-  animation: sheet-up 0.34s cubic-bezier(0.25, 0.8, 0.3, 1) both;
-}
 .anim-toast {
   animation: toast-in 0.3s cubic-bezier(0.2, 0.7, 0.3, 1) both;
 }
@@ -259,4 +226,10 @@ textarea:focus-visible {
   background: linear-gradient(110deg, #101010 40%, #1c1c1c 50%, #101010 60%);
   background-size: 200% 100%;
   animation: shimmer 1.5s linear infinite;
+}
+
+.sx-card-offscreen {
+  content-visibility: auto;
+  contain-intrinsic-size: 300px 400px;
+  contain-intrinsic-size: auto 300px auto 400px;
 }

@@ -109,7 +109,7 @@ function ThumbLayers({
         }
         if (hideOnError) fireDead();
       }}
-      className={`absolute inset-0 h-full w-full select-none object-cover transition-opacity duration-200 group-hover:scale-[1.04] ${
+      className={`absolute inset-0 h-full w-full select-none object-cover transition-opacity duration-200 [@media(hover:hover)]:group-hover:scale-[1.04] ${
         loaded ? "opacity-100" : "opacity-0"
       }`}
     />
@@ -207,7 +207,7 @@ interface HomeGridProps {
   posts: RedditPost[];
   mediaMap: Map<string, MediaInfo | null>;
   initialLoading: boolean;
-  error: string | null;
+  error: "rate" | "network" | null;
   onRetry: () => void;
   onOpen: (index: number) => void;
   onMediaDead?: (postId: string) => void;
@@ -301,23 +301,34 @@ function GridCard({
 
   return (
     <article
-      className={`group cursor-pointer ${isNew ? "card-reveal" : ""}`}
+      className={`sx-card-offscreen group cursor-pointer ${isNew ? "card-reveal" : ""}`}
       style={isNew ? { animationDelay: `${(index % 12) * 35}ms` } : undefined}
       onClick={() => onOpen(index)}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
     >
-      <div className="relative overflow-hidden rounded-none border border-ink-700/70 bg-ink-850 transition-all duration-300 group-hover:-translate-y-0.5 group-hover:border-white/30">
+      <div className="relative overflow-hidden rounded-none border border-ink-700/70 bg-ink-850 transition-[transform,border-color] duration-300 [@media(hover:hover)]:group-hover:-translate-y-0.5 [@media(hover:hover)]:group-hover:border-white/30">
         <div className="relative w-full overflow-hidden" style={{ aspectRatio: String(ratio) }}>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpen(index);
+            }}
+            aria-label={`Open ${post.title || "post"} in reel`}
+            className="absolute inset-0 z-[15] cursor-pointer bg-transparent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white/85"
+          />
           {isGallery ? (
-            /* every frame stays mounted and stacked; the active one crossfades
-               in over the rest with a slight settle, so paging never pops */
+            /* only mount the visible frame and its immediate neighbors so large
+               galleries don't keep dozens of <img> elements decoded in the grid */
             items.map((g, i) => {
+              const dist = Math.min(Math.abs(i - frameIdx), items.length - Math.abs(i - frameIdx));
+              if (dist > 1) return null;
               const isActive = i === frameIdx;
               return (
                 <div
                   key={i}
-                  className={`absolute inset-0 transition-all duration-500 ease-out ${
+                  className={`absolute inset-0 transition-[transform,opacity] duration-500 ease-out ${
                     isActive
                       ? "z-[2] scale-100 opacity-100"
                       : "z-[1] scale-[1.045] opacity-0"
@@ -368,24 +379,24 @@ function GridCard({
 
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[6] h-16 bg-gradient-to-t from-ink-950/90 to-transparent" />
 
-        <span className="absolute left-2 top-2 z-10 rounded border border-white/5 bg-ink-950/75 px-1.5 py-0.5 font-mono text-[10px] text-fog-300 backdrop-blur-sm">
+        <span className="absolute left-2 top-2 z-10 rounded border border-white/5 bg-ink-950/75 px-1.5 py-0.5 font-mono text-[10px] text-fog-300">
           r/{post.subreddit}
         </span>
 
         {isGallery && (
-          <span className="absolute right-2 top-2 z-10 rounded border border-white/5 bg-ink-950/75 px-1.5 py-0.5 font-mono text-[10px] text-fog-100 backdrop-blur-sm">
+          <span className="absolute right-2 top-2 z-10 rounded border border-white/5 bg-ink-950/75 px-1.5 py-0.5 font-mono text-[10px] text-fog-100">
             {frameIdx + 1}/{items.length}
           </span>
         )}
 
         {hostLabel && (
-          <span className="absolute bottom-2 left-2 z-10 rounded border border-white/20 bg-ink-950/75 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.08em] text-ember-300 backdrop-blur-sm">
+          <span className="absolute bottom-2 left-2 z-10 rounded border border-white/20 bg-ink-950/75 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.08em] text-ember-300">
             {hostLabel}
           </span>
         )}
 
         {media?.kind === "video" && (
-          <span className="absolute bottom-2 right-2 z-10 flex items-center gap-1 rounded border border-white/5 bg-ink-950/75 px-1.5 py-0.5 font-mono text-[10px] text-fog-100 backdrop-blur-sm">
+          <span className="absolute bottom-2 right-2 z-10 flex items-center gap-1 rounded border border-white/5 bg-ink-950/75 px-1.5 py-0.5 font-mono text-[10px] text-fog-100">
             {hoverMedia ? (
               <span className="live-dot h-1.5 w-1.5 rounded-full bg-ember-500" />
             ) : (
@@ -395,7 +406,7 @@ function GridCard({
           </span>
         )}
         {media?.kind === "gallery" && (
-          <span className="absolute bottom-2 right-2 z-10 flex items-center gap-1.5 rounded border border-white/5 bg-ink-950/75 px-1.5 py-0.5 font-mono text-[10px] text-fog-100 backdrop-blur-sm">
+          <span className="absolute bottom-2 right-2 z-10 flex items-center gap-1.5 rounded border border-white/5 bg-ink-950/75 px-1.5 py-0.5 font-mono text-[10px] text-fog-100">
             <span className="flex items-center gap-1">
               <IconImages className="h-3 w-3 text-gold-400" />
               {media.gallery?.length}
@@ -412,7 +423,7 @@ function GridCard({
           </span>
         )}
         {media?.kind === "external" && (
-          <span className="absolute bottom-2 right-2 z-10 flex items-center gap-1 rounded border border-white/5 bg-ink-950/75 px-1.5 py-0.5 font-mono text-[10px] text-fog-300 backdrop-blur-sm">
+          <span className="absolute bottom-2 right-2 z-10 flex items-center gap-1 rounded border border-white/5 bg-ink-950/75 px-1.5 py-0.5 font-mono text-[10px] text-fog-300">
             <IconExternal className="h-3 w-3" />
             link
           </span>
@@ -421,33 +432,36 @@ function GridCard({
         {isGallery && (
           <>
             <button
+              type="button"
               onClick={step(-1)}
               aria-label="Previous frame"
-              className="absolute left-1.5 top-1/2 z-20 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full border border-white/10 bg-ink-950/70 text-fog-100 opacity-0 backdrop-blur-sm transition-all duration-200 group-hover:opacity-100 hover:border-white/30 hover:bg-ember-500 hover:text-ink-950 active:scale-90 [@media(pointer:coarse)]:opacity-80"
+              className="absolute left-1.5 top-1/2 z-20 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full border border-white/10 bg-ink-950/75 text-fog-100 opacity-0 transition-[transform,opacity,background-color,border-color,color] duration-200 [@media(hover:hover)]:group-hover:opacity-100 hover:border-white/30 hover:bg-ember-500 hover:text-ink-950 active:scale-90 [@media(pointer:coarse)]:opacity-80"
             >
               <IconChevronLeft className="h-3.5 w-3.5" />
             </button>
             <button
+              type="button"
               onClick={step(1)}
               aria-label="Next frame"
-              className="absolute right-1.5 top-1/2 z-20 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full border border-white/10 bg-ink-950/70 text-fog-100 opacity-0 backdrop-blur-sm transition-all duration-200 group-hover:opacity-100 hover:border-white/30 hover:bg-ember-500 hover:text-ink-950 active:scale-90 [@media(pointer:coarse)]:opacity-80"
+              className="absolute right-1.5 top-1/2 z-20 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full border border-white/10 bg-ink-950/75 text-fog-100 opacity-0 transition-[transform,opacity,background-color,border-color,color] duration-200 [@media(hover:hover)]:group-hover:opacity-100 hover:border-white/30 hover:bg-ember-500 hover:text-ink-950 active:scale-90 [@media(pointer:coarse)]:opacity-80"
             >
               <IconChevronRight className="h-3.5 w-3.5" />
             </button>
 
-            <div className="absolute bottom-2 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1">
+            <div className="absolute bottom-2 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5">
               {items.map((g, i) => (
                 <button
                   key={i}
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     setFrame(i);
                   }}
                   aria-label={`Go to frame ${i + 1}`}
-                  className="grid h-4 w-3 place-items-center"
+                  className="grid h-6 w-6 place-items-center"
                 >
                   <span
-                    className={`block transition-all duration-300 ${
+                    className={`block transition-[width,transform,background-color] duration-300 ${
                       g.kind === "video"
                         ? "h-1.5 w-1.5 rotate-45 rounded-[1px]"
                         : "h-1 rounded-full"
@@ -609,16 +623,17 @@ export function HomeGrid({
       <div className="anim-fade mx-auto max-w-md py-24 text-center">
         <IconAlert className={`mx-auto h-9 w-9 ${rate ? "text-gold-400" : "text-ember-400"}`} />
         <h2 className="mt-4 font-display text-2xl font-extrabold tracking-tight">
-          {rate ? "Reddit is throttling us" : "The feed stalled"}
+          {rate ? "The archive is throttling us" : "The feed stalled"}
         </h2>
         <p className="mt-2 text-sm leading-relaxed text-fog-500">
           {rate
-            ? "The public JSON API only allows so many requests per minute. Give it ~10 seconds, then try again."
-            : "Couldn't reach Reddit's public JSON endpoints (network or CORS). A retry usually clears it."}
+            ? "The Arctic Shift archive limits how many requests it serves. Give it ~10 seconds, then try again."
+            : "The Arctic Shift archive didn't answer (it times out under load). A retry usually clears it."}
         </p>
         <button
+          type="button"
           onClick={onRetry}
-          className="mt-6 h-10 rounded-lg bg-ember-500 px-5 text-sm font-bold text-ink-950 transition-all hover:bg-ember-400 active:scale-95"
+          className="mt-6 h-10 rounded-lg bg-ember-500 px-5 text-sm font-bold text-ink-950 transition-[transform,background-color] hover:bg-ember-400 active:scale-95"
         >
           Retry feed
         </button>

@@ -11,6 +11,7 @@ const base = (props: P) => ({
   strokeWidth: 2,
   strokeLinecap: "round" as const,
   strokeLinejoin: "round" as const,
+  "aria-hidden": true as const,
   ...props,
 });
 
@@ -18,34 +19,6 @@ export const IconSearch = (p: P) => (
   <svg {...base(p)}>
     <circle cx="11" cy="11" r="7" />
     <path d="m20 20-3.8-3.8" />
-  </svg>
-);
-
-export const IconFlame = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M12 3c.5 3-1.5 4.5-2.7 6C8 10.6 7 12.2 7 14a5 5 0 0 0 10 0c0-1.6-.6-3-1.5-4.2-.4 1-1 1.6-1.8 2C14 9 14.5 5.5 12 3Z" />
-  </svg>
-);
-
-export const IconClock = (p: P) => (
-  <svg {...base(p)}>
-    <circle cx="12" cy="12" r="8.5" />
-    <path d="M12 7.5V12l3 2" />
-  </svg>
-);
-
-export const IconTrophy = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M8 4h8v5a4 4 0 0 1-8 0V4Z" />
-    <path d="M8 5H4.5v1A3.5 3.5 0 0 0 8 9.5M16 5h3.5v1A3.5 3.5 0 0 1 16 9.5" />
-    <path d="M12 13v3M8.5 20h7M10 16h4v4h-4z" />
-  </svg>
-);
-
-export const IconTrend = (p: P) => (
-  <svg {...base(p)}>
-    <path d="m3 17 6-6 4 4 8-8" />
-    <path d="M15 7h6v6" />
   </svg>
 );
 
@@ -58,12 +31,6 @@ export const IconFilter = (p: P) => (
 export const IconX = (p: P) => (
   <svg {...base(p)}>
     <path d="m6 6 12 12M18 6 6 18" />
-  </svg>
-);
-
-export const IconChevronDown = (p: P) => (
-  <svg {...base(p)}>
-    <path d="m6 9 6 6 6-6" />
   </svg>
 );
 
@@ -124,20 +91,6 @@ export const IconPause = (p: P) => (
   </svg>
 );
 
-export const IconVolume = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M11 5.5 6.5 9H3v6h3.5L11 18.5v-13Z" />
-    <path d="M15 9a4.2 4.2 0 0 1 0 6M17.7 6.5a8 8 0 0 1 0 11" />
-  </svg>
-);
-
-export const IconVolumeOff = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M11 5.5 6.5 9H3v6h3.5L11 18.5v-13Z" />
-    <path d="m15.5 9.5 5 5M20.5 9.5l-5 5" />
-  </svg>
-);
-
 export const IconDice = (p: P) => (
   <svg {...base(p)}>
     <rect x="4" y="4" width="16" height="16" rx="3.5" />
@@ -170,26 +123,59 @@ export const IconSpinner = (p: P) => (
   </svg>
 );
 
-export const IconEyeOff = (p: P) => (
+/** Brand mark: stacked feed bars with an ember play notch. */
+export const LogoMark = (p: P) => (
+  <svg aria-hidden="true" width={22} height={22} viewBox="0 0 24 24" fill="none" {...p}>
+    <rect x="3.5" y="4" width="17" height="4.4" rx="2.2" fill="currentColor" opacity="0.45" />
+    <rect x="3.5" y="10" width="11.5" height="4.4" rx="2.2" fill="currentColor" opacity="0.75" />
+    <rect x="3.5" y="16" width="14.5" height="4.4" rx="2.2" fill="currentColor" />
+    <path d="M17.8 10.2v4l3.4-2-3.4-2Z" fill="currentColor" />
+  </svg>
+);
+
+export const IconFlame = (p: P) => (
   <svg {...base(p)}>
-    <path d="M4 4l16 16" />
-    <path d="M9.9 5.2A9.6 9.6 0 0 1 12 5c5 0 8.6 3.6 10 7-.5 1.2-1.3 2.4-2.4 3.4M6 6.5C4 7.9 2.8 9.7 2 12c1.4 3.4 5 7 10 7 1.6 0 3-.3 4.3-.9" />
-    <path d="M9.5 9.8a3 3 0 0 0 4.2 4.2" />
+    <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5Z" />
+  </svg>
+);
+
+export const IconClock = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3 2" />
+  </svg>
+);
+
+export const IconTrendUp = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M3 17 9 11l4 4 8-8" />
+    <path d="M15 7h6v6" />
+  </svg>
+);
+
+export const IconSparkles = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z" />
+    <path d="M19 16v4M17 18h4" />
+  </svg>
+);
+
+export const IconChevronDown = (p: P) => (
+  <svg {...base(p)}>
+    <path d="m6 9 6 6 6-6" />
   </svg>
 );
 
 export const IconCheck = (p: P) => (
   <svg {...base(p)}>
-    <path d="m4.5 12.5 5 5L19.5 7" />
+    <path d="m5 13 4 4L19 7" />
   </svg>
 );
 
-/** Brand mark: stacked feed bars with an ember play notch. */
-export const LogoMark = (p: P) => (
-  <svg width={22} height={22} viewBox="0 0 24 24" fill="none" {...p}>
-    <rect x="3.5" y="4" width="17" height="4.4" rx="2.2" fill="currentColor" opacity="0.45" />
-    <rect x="3.5" y="10" width="11.5" height="4.4" rx="2.2" fill="currentColor" opacity="0.75" />
-    <rect x="3.5" y="16" width="14.5" height="4.4" rx="2.2" fill="currentColor" />
-    <path d="M17.8 10.2v4l3.4-2-3.4-2Z" fill="currentColor" />
+export const IconGlobe = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="12" r="9" />
+    <ellipse cx="12" cy="12" rx="4" ry="9" />
+    <path d="M3.6 9h16.8M3.6 15h16.8" />
   </svg>
 );

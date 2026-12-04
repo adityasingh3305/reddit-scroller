@@ -26,11 +26,12 @@ export interface GalleryImage {
   kind: "image" | "video";
   /** Full-res image, or the playable video source (DASH mp4 / HLS) */
   source: string;
-  /** Mid-res image used inside the reel (video frames: same as source) */
+  /** Mid-res image used inside grid / mobile reel (video frames: same as source) */
   displayUrl: string;
   /** Smallest image rung — grid thumbnail / video poster */
   previewUrl: string;
-  resolutions: MediaResolution[];
+  /** Larger preview rung capped at 1080px for desktop reel */
+  reelUrl?: string;
   w?: number;
   h?: number;
   /** video frames only */
@@ -46,13 +47,13 @@ export interface MediaInfo {
   sources?: MediaSource[] | null;
   /** HLS playlist for hls.js / native Safari playback */
   hlsSource?: string;
-  dashSource?: string;
   poster?: string;
   /** Mid-res rung for grid rendering (`resolutions[3] || [2]`) */
   displayUrl?: string;
-  /** Smallest rung (`resolutions[0]`) */
+  /** Sized preview rung capped at 720px wide for mobile reel rendering */
   previewUrl?: string;
-  resolutions?: MediaResolution[] | null;
+  /** Larger preview rung capped at 1080px wide for desktop unzoomed reel rendering */
+  reelUrl?: string;
   w?: number;
   h?: number;
   gallery?: GalleryImage[];
@@ -60,6 +61,8 @@ export interface MediaInfo {
   duration?: number;
   /** When set, the player resolves a signed audio-bearing MP4 via the Redgifs API */
   redgifsId?: string;
+  /** Embeddable direct Redgifs MP4 URL when ID casing is already known */
+  iframeUrl?: string;
 }
 
 export const POPULAR_SUBS = [
@@ -85,12 +88,14 @@ export const cleanUrl = (u?: string): string => (u ? u.replace(/&amp;/g, "&") : 
 export function extractRedgifsId(url?: string): string | null {
   if (!url) return null;
   try {
-    const parts = new URL(url).pathname.split("/");
-    const last = parts.pop() || parts.pop() || "";
+    const parsed = new URL(url);
+    if (!parsed.hostname.endsWith("redgifs.com")) return null;
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    const last = parts.pop() || "";
     const id = last
       .replace("-mobile", "")
-      .replace(".jpg", "")
-      .replace(".mp4", "")
+      .replace("-poster", "")
+      .replace(/\.(jpg|jpeg|png|mp4|webm)$/i, "")
       .split("-")[0];
     return id || null;
   } catch {
@@ -163,6 +168,14 @@ function resolutionsFromPreview(post: RedditPost): MediaResolution[] | null {
   return r.map((x) => ({ url: cleanUrl(x.url), w: x.width, h: x.height }));
 }
 
+function bestResolutionUnder(resolutions: MediaResolution[] | null, maxWidth: number): string | undefined {
+  if (!resolutions?.length) return undefined;
+  for (let i = resolutions.length - 1; i >= 0; i--) {
+    if (resolutions[i].w <= maxWidth) return resolutions[i].url;
+  }
+  return undefined;
+}
+
 function previewImage(post: RedditPost): { url: string; w: number; h: number } | null {
   const p = post.preview?.images?.[0];
   if (!p) return null;
@@ -217,14 +230,6 @@ export function gridThumb(
   return null;
 }
 
-/** A low-res rung to blur-up from while the full-HD thumbnail loads. */
-export function gridThumbLow(media: MediaInfo | null): string | undefined {
-  if (media?.kind === "image") return media.previewUrl ?? media.displayUrl;
-  if (media?.kind === "gallery") return media.gallery?.[0]?.previewUrl;
-  if (media?.kind === "video") return media.poster;
-  return undefined;
-}
-
 /**
  * Ordered playback ladder for a media object: primary source first, then
  * every alternate <source> — with v.redd.it DASH/CMAF urls expanded into a
@@ -244,7 +249,7 @@ export function buildSourceList(media: MediaInfo): string[] {
       const maxRes = Number(resStr) || 1080;
       push(u);
       for (const n of [1080, 720, 480, 360, 240]) {
-        if (n <= maxRes) push(`${base}${fmt}_${n}.mp4${qs}`);
+        if (n <= maxRes + 20) push(`${base}${fmt}_${n}.mp4${qs}`);
       }
     } else {
       push(u);
@@ -253,6 +258,38 @@ export function buildSourceList(media: MediaInfo): string[] {
   expand(media.src);
   media.sources?.forEach((s) => expand(s.src));
   return list;
+}
+
+/**
+ * Redgifs video. Resolves a direct media.redgifs.com MP4 (with audio) for
+ * iframe playback in the reel view.
+ */
+function redgifsMedia(post: RedditPost, url: string): MediaInfo | null {
+  const rvp = post.preview?.reddit_video_preview;
+  const o = post.media?.oembed;
+  const id = extractRedgifsId(o?.thumbnail_url) ?? extractRedgifsId(url);
+  if (!id) return null;
+
+  const mp4Url = `https://media.redgifs.com/${id}-mobile.mp4`;
+  const iframeUrl = /[A-Z]/.test(id) ? mp4Url : undefined;
+
+  const poster =
+    posterFromPreview(post) ??
+    (o?.thumbnail_url && !extractRedgifsId(o.thumbnail_url) ? cleanUrl(o.thumbnail_url) : undefined) ??
+    `https://media.redgifs.com/${id}-mobile.jpg`;
+
+  return {
+    kind: "video",
+    src: mp4Url,
+    sources: [{ src: mp4Url, type: "video/mp4" }],
+    poster,
+    w: o?.width ?? rvp?.width,
+    h: o?.height ?? rvp?.height,
+    duration: rvp?.duration,
+    externalUrl: url,
+    redgifsId: id,
+    iframeUrl,
+  };
 }
 
 /* ------------------------- main normalize ------------------------- */
@@ -282,7 +319,6 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
       src: bestSource || cleanUrl(rv.hls_url),
       sources: sources.length ? sources : null,
       hlsSource: rv.hls_url ? cleanUrl(rv.hls_url) : undefined,
-      dashSource: rv.dash_url ? cleanUrl(rv.dash_url) : undefined,
       poster: posterFromPreview(post),
       w: rv.width,
       h: rv.height,
@@ -300,7 +336,6 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
       kind: "video",
       src: cleanUrl(source),
       hlsSource: preview.hls_url ? cleanUrl(preview.hls_url) : undefined,
-      dashSource: preview.dash_url ? cleanUrl(preview.dash_url) : undefined,
       poster: posterFromPreview(post),
       w: preview.width || post.preview?.images?.[0]?.source?.width || 0,
       h: preview.height || post.preview?.images?.[0]?.source?.height || 0,
@@ -308,80 +343,23 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
     };
   }
 
-  /* 3 — Redgifs: audio preview first, then oembed id → mobile mp4 + reddit preview fallback.
-     Reddit's preview HLS of a redgifs link is a silent transcode, so it is
-     only used as the adaptive stream when it actually carries audio —
-     otherwise audio comes from the mp4 ladder + the signed API resolve. */
-  if (domain.includes("redgifs")) {
-    const id = extractRedgifsId(post.media?.oembed?.thumbnail_url ?? url);
-    const hasAudio = postHasAudio(post);
-    if (rvp?.fallback_url && hasAudio) {
-      return {
-        kind: "video",
-        src: cleanUrl(rvp.fallback_url),
-        hlsSource: rvp.hls_url ? cleanUrl(rvp.hls_url) : undefined,
-        poster: posterFromPreview(post),
-        w: rvp.width,
-        h: rvp.height,
-        duration: rvp.duration,
-        externalUrl: url,
-      };
-    }
-    const o = post.media?.oembed;
-    const poster =
-      posterFromPreview(post) ??
-      (id ? `https://media.redgifs.com/${id}-mobile.jpg` : undefined);
-    const sources: MediaSource[] = [];
-    if (id) sources.push({ src: `https://media.redgifs.com/${id}-mobile.mp4`, type: "video/mp4" });
-    if (rvp?.fallback_url) sources.push({ src: cleanUrl(rvp.fallback_url), type: "video/mp4" });
-    if (sources.length || rvp?.hls_url) {
-      return {
-        kind: "video",
-        src: sources[0]?.src ?? cleanUrl(rvp?.hls_url),
-        sources: sources.length ? sources : null,
-        hlsSource: (hasAudio || !rvp?.fallback_url) && rvp?.hls_url ? cleanUrl(rvp.hls_url) : undefined,
-        poster,
-        w: o?.width ?? rvp?.width,
-        h: o?.height ?? rvp?.height,
-        duration: rvp?.duration,
-        externalUrl: url,
-        redgifsId: id ?? undefined,
-      };
-    }
-    /* no audio preview, no oembed, no id — fall through to the generic
-       oembed / link-post checks below, exactly like the original pipeline */
+  /* 3 — Redgifs (native link or oembed in disguise) vs external embeds like YouTube */
+  const oembed = post.media?.oembed;
+  const isRedgifs =
+    domain.includes("redgifs") ||
+    (oembed?.type === "video" &&
+      (String(oembed.provider_name ?? "").toLowerCase().includes("redgifs") ||
+        String(oembed.thumbnail_url ?? "").includes("redgifs.com") ||
+        url.includes("redgifs.com")));
+  if (isRedgifs) {
+    const redgifs = redgifsMedia(post, url);
+    if (redgifs) return redgifs;
+    /* no audio preview, no oembed id, no preview — fall through to the generic checks */
   }
 
-  /* 4 — generic oembed video (Redgifs in disguise vs external embeds like YouTube) */
-  if (post.media?.oembed?.type === "video") {
-    const o = post.media.oembed;
-    const isRedgifsOembed =
-      String(o.provider_name ?? "").toLowerCase().includes("redgifs") ||
-      String(o.thumbnail_url ?? "").includes("redgifs.com") ||
-      url.includes("redgifs.com");
-
-    if (isRedgifsOembed) {
-      const id = extractRedgifsId(o.thumbnail_url ?? url);
-      const hasAudio = postHasAudio(post);
-      const poster =
-        posterFromPreview(post) ??
-        (id ? `https://media.redgifs.com/${id}-mobile.jpg` : undefined);
-      const sources: MediaSource[] = [];
-      if (id) sources.push({ src: `https://media.redgifs.com/${id}-mobile.mp4`, type: "video/mp4" });
-      if (rvp?.fallback_url) sources.push({ src: cleanUrl(rvp.fallback_url), type: "video/mp4" });
-      return {
-        kind: "video",
-        src: id ? `https://media.redgifs.com/${id}-mobile.mp4` : cleanUrl(rvp?.fallback_url ?? ""),
-        hlsSource: (hasAudio || !rvp?.fallback_url) && rvp?.hls_url ? cleanUrl(rvp.hls_url) : undefined,
-        sources: sources.length ? sources : null,
-        poster,
-        w: o.width,
-        h: o.height,
-        duration: rvp?.duration,
-        externalUrl: url,
-        redgifsId: id ?? undefined,
-      };
-    }
+  /* 4 — generic oembed video */
+  if (oembed?.type === "video") {
+    const o = oembed;
 
     if (rvp?.fallback_url) {
       return {
@@ -442,7 +420,6 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
             : rvp?.fallback_url || rv?.fallback_url || url
         ),
         hlsSource: (rvp?.hls_url || rv?.hls_url) ? cleanUrl(rvp?.hls_url || rv?.hls_url) : undefined,
-        dashSource: (rvp?.dash_url || rv?.dash_url) ? cleanUrl(rvp?.dash_url || rv?.dash_url) : undefined,
         poster: posterFromPreview(post),
         w: rvp?.width || post.preview?.images?.[0]?.source?.width || rv?.width || 0,
         h: rvp?.height || post.preview?.images?.[0]?.source?.height || rv?.height || 0,
@@ -480,7 +457,6 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
           source: src || hls!,
           displayUrl: src || hls!,
           previewUrl: thumb ?? "",
-          resolutions,
           w: m.s?.x || undefined,
           h: m.s?.y || undefined,
           hlsSource: hls,
@@ -496,7 +472,6 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
           source: cleanUrl(m.s.mp4),
           displayUrl: cleanUrl(m.s.mp4),
           previewUrl: thumb ?? cleanUrl(m.s.u),
-          resolutions,
           w: m.s.x || undefined,
           h: m.s.y || undefined,
         });
@@ -505,13 +480,20 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
 
       if (!m.s?.u) continue;
       const source = cleanUrl(m.s.u);
+      const isAnimated = m.e === "AnimatedImage" || /\.gif([?#]|$)/i.test(source);
+      const phonePreview = isAnimated
+        ? source
+        : bestResolutionUnder(resolutions, 720) || resolutions[3]?.url || resolutions[2]?.url || source;
+      const desktopPreview = isAnimated
+        ? source
+        : bestResolutionUnder(resolutions, 1080) || phonePreview;
       resolutions.push({ url: source, w: m.s.x || 0, h: m.s.y || 0 }); // last = full
       images.push({
         kind: "image",
         source,
-        displayUrl: resolutions[2]?.url || source,
-        previewUrl: thumb ?? source,
-        resolutions,
+        displayUrl: phonePreview,
+        previewUrl: thumb ?? phonePreview,
+        reelUrl: desktopPreview,
         w: m.s.x || 0,
         h: m.s.y || 0,
       });
@@ -533,13 +515,15 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
   const resolutions = resolutionsFromPreview(post);
   const fullW = post.preview?.images?.[0]?.source?.width || 0;
   const fullH = post.preview?.images?.[0]?.source?.height || 0;
-  if (dest_is_image(post, url, domain)) {
+  const gridMid = resolutions?.[3]?.url || resolutions?.[2]?.url;
+  const reelCap = bestResolutionUnder(resolutions, 1080) || pv?.url;
+  if (destIsImage(url, domain)) {
     return {
       kind: "image",
       src: cleanUrl(url.replace(/\.gifv$/i, ".gif")), // full quality original
-      resolutions,
-      displayUrl: resolutions?.[3]?.url || resolutions?.[2]?.url, // grid = mid
-      previewUrl: resolutions?.[0]?.url, // smallest thumb
+      displayUrl: gridMid,
+      previewUrl: pv?.url,
+      reelUrl: reelCap,
       w: fullW || pv?.w,
       h: fullH || pv?.h,
       externalUrl: domain.includes("imgur") ? cleanUrl(url) : undefined,
@@ -551,14 +535,14 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
       domain === "i.redd.it" ||
       /^https:\/\/preview\.redd\.it\//.test(pv.url))
   ) {
-    /* max quality: the largest preview rung, not the 720px pick */
+    /* max quality: full source for zoom, sized preview rungs for reel/grid */
     const topSrc: string | undefined = post.preview?.images?.[0]?.source?.url;
     return {
       kind: "image",
       src: topSrc ? cleanUrl(topSrc) : pv.url,
-      resolutions,
-      displayUrl: resolutions?.[3]?.url || resolutions?.[2]?.url,
-      previewUrl: resolutions?.[0]?.url,
+      displayUrl: gridMid,
+      previewUrl: pv.url,
+      reelUrl: reelCap,
       w: fullW || pv.w,
       h: fullH || pv.h,
     };
@@ -572,13 +556,12 @@ export function normalizeMedia(post: RedditPost): MediaInfo | null {
   return null; // text / unsupported post
 }
 
-function dest_is_image(post: RedditPost, url: string, domain: string): boolean {
+function destIsImage(url: string, domain: string): boolean {
   if (!url) return false;
   if (/\.(jpe?g|png|webp|gif)([?#]|$)/i.test(url)) return true;
   if (domain === "i.redd.it") return true;
   if (/\.imgur\.com$/.test(domain) && !url.includes("/a/") && !url.includes("/gallery/"))
     return true;
-  void post;
   return false;
 }
 
