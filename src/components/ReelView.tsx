@@ -11,6 +11,8 @@ import {
   type TouchEvent as ReactTouchEvent,
 } from "react";
 import type { RedditPost } from "../lib/reddit";
+import * as nav from "../lib/nav";
+import { useRoute } from "../lib/nav";
 import {
   buildSourceList,
   cleanUrl,
@@ -1066,6 +1068,7 @@ interface ReelViewProps {
   mediaMap: Map<string, MediaInfo | null>;
   startIndex: number;
   onClose: () => void;
+  onActivePost?: (id: string) => void;
   onNeedMore: () => void;
   loadingMore: boolean;
   exhausted: boolean;
@@ -1077,6 +1080,7 @@ export function ReelView({
   mediaMap,
   startIndex,
   onClose,
+  onActivePost,
   onNeedMore,
   loadingMore,
   exhausted,
@@ -1252,15 +1256,37 @@ export function ReelView({
     [posts.length]
   );
 
+  /* comments sheet is a real history entry: `comments=<id>` in the URL.
+     Opening pushes, Back (or any close control) pops, refresh/deep link re-opens it. */
+  const commentsId = useRoute().comments;
+  useEffect(() => {
+    if (commentsId) {
+      const p = posts.find((x) => x.id === commentsId);
+      if (!p) return;
+      setSheetPost(p);
+      const raf = requestAnimationFrame(() => setSheetOpen(true));
+      return () => cancelAnimationFrame(raf);
+    }
+    setSheetOpen(false);
+    const t = window.setTimeout(() => setSheetPost(null), 320);
+    return () => window.clearTimeout(t);
+  }, [commentsId, posts]);
+
   const openComments = useCallback((p: RedditPost) => {
-    setSheetPost(p);
-    requestAnimationFrame(() => setSheetOpen(true));
+    nav.push({ ...nav.current(), comments: p.id });
   }, []);
 
   const closeComments = useCallback(() => {
-    setSheetOpen(false);
-    window.setTimeout(() => setSheetPost(null), 320);
+    nav.closeTo({ ...nav.current(), comments: undefined });
   }, []);
+
+  /* keep the URL's post=<id> in sync with the slide being viewed (debounced replace) */
+  const activeId = posts[active]?.id;
+  useEffect(() => {
+    if (!activeId || !onActivePost) return;
+    const t = window.setTimeout(() => onActivePost(activeId), 300);
+    return () => window.clearTimeout(t);
+  }, [activeId, onActivePost]);
 
   /* keyboard: trap Tab inside dialog + esc / arrows / j-k */
   useEffect(() => {

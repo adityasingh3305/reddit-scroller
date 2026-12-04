@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { FeedSort, TimeRange } from "../lib/reddit";
+import * as nav from "../lib/nav";
 import {
   IconCheck,
   IconChevronDown,
@@ -70,7 +71,9 @@ function useDropdownDismiss(open: boolean, onClose: () => void) {
     };
     document.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKey, true);
+    const unsubscribe = nav.subscribe(() => onCloseRef.current()); // Back/Forward dismisses the menu
     return () => {
+      unsubscribe();
       document.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKey, true);
     };

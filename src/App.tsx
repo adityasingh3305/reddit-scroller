@@ -15,6 +15,8 @@ import { HomeGrid } from "./components/Grid";
 import { ReelView } from "./components/ReelView";
 import { FilterModal, type FeedFilters } from "./components/FilterModal";
 import { ToastStack, useToasts } from "./components/Toasts";
+import * as nav from "./lib/nav";
+import { useNav, type Route } from "./lib/nav";
 
 const LS_KEY = "scroller:settings:v2";
 const VALID_SORTS: FeedSort[] = ["hot", "new", "top", "relevance"];
@@ -52,34 +54,54 @@ function loadSettings(): Settings {
   }
 }
 
+/* make the landing URL explicit before first render (see nav.canonicalizeInitial) */
+nav.canonicalizeInitial((route) => {
+  const saved = loadSettings();
+  return {
+    ...route,
+    r: route.r ?? saved.subreddit,
+    sort: route.sort ?? (route.q ? "relevance" : saved.sort),
+    t: route.t ?? (route.q ? "all" : saved.timeRange),
+  };
+});
+
 interface FeedState {
   posts: RedditPost[];
   after: string;
   loading: boolean;
   error: "rate" | "network" | null;
   exhausted: boolean;
+  /** which list (subreddit|query|scope|sort|range) these posts belong to */
+  key: string;
 }
 
-const EMPTY_FEED: FeedState = { posts: [], after: "", loading: false, error: null, exhausted: false };
+const EMPTY_FEED: FeedState = { posts: [], after: "", loading: false, error: null, exhausted: false, key: "" };
 
 export default function App() {
   const [initial] = useState(loadSettings);
-  const [subreddit, setSubreddit] = useState(initial.subreddit);
+  const snapshot = useNav();
+  const route = snapshot.route;
+
+  /* The URL is the source of truth for what the user is looking at. */
+  const query = route.q ?? "";
+  const searchScope: SearchScope = route.scope ?? "sub";
+  const subreddit = route.r ?? initial.subreddit;
+  const sort: FeedSort = route.sort ?? (query ? "relevance" : initial.sort);
+  const timeRange: TimeRange = route.t ?? (query ? "all" : initial.timeRange);
+  const filtersOpen = route.modal === "filters";
+
   const [filters, setFilters] = useState<FeedFilters>(initial.filters);
-  const [sort, setSort] = useState<FeedSort>(initial.sort);
-  const [timeRange, setTimeRange] = useState<TimeRange>(initial.timeRange);
-  const [query, setQuery] = useState("");
-  const [searchScope, setSearchScope] = useState<SearchScope>("sub");
   const [feed, setFeed] = useState<FeedState>({ ...EMPTY_FEED, loading: true });
-  const [reelIndex, setReelIndex] = useState<number | null>(null);
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [reelStart, setReelStart] = useState<number | null>(null);
   const [deadIds, setDeadIds] = useState<Set<string>>(() => new Set());
   const { toasts, push } = useToasts();
 
+  /* last sort/range used while NOT searching — restored when a search is cleared */
   const prevBrowseRef = useRef<{ sort: FeedSort; timeRange: TimeRange }>({
     sort: initial.sort,
     timeRange: initial.timeRange,
   });
+  if (!query) prevBrowseRef.current = { sort, timeRange };
 
   const markMediaDead = useCallback((id: string) => {
     setDeadIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
@@ -87,6 +109,7 @@ export default function App() {
 
   const effectiveTimeRange: TimeRange =
     sort === "top" || sort === "relevance" ? timeRange : "all";
+  const listKey = [subreddit, query, searchScope, sort, effectiveTimeRange].join("|");
 
   const feedRef = useRef(feed);
   feedRef.current = feed;
@@ -98,9 +121,8 @@ export default function App() {
       if (!reset && (busyRef.current || feedRef.current.exhausted)) return;
       const reqId = ++reqIdRef.current;
       busyRef.current = true;
-      if (reset) setReelIndex(null);
       const after = reset ? "" : feedRef.current.after;
-      setFeed((f) => (reset ? { ...EMPTY_FEED, loading: true } : { ...f, loading: true, error: null }));
+      setFeed((f) => (reset ? { ...EMPTY_FEED, loading: true, key: listKey } : { ...f, loading: true, error: null }));
       try {
         const opts = { sort, timeRange: effectiveTimeRange };
         const page = query
@@ -118,6 +140,7 @@ export default function App() {
             loading: false,
             error: null,
             exhausted: !page.afterToken,
+            key: f.key,
           };
         });
       } catch (err) {
@@ -127,7 +150,7 @@ export default function App() {
         if (reqId === reqIdRef.current) busyRef.current = false;
       }
     },
-    [subreddit, query, searchScope, sort, effectiveTimeRange]
+    [subreddit, query, searchScope, sort, effectiveTimeRange, listKey]
   );
 
   useEffect(() => {
@@ -147,44 +170,61 @@ export default function App() {
     }
   }, [subreddit, filters, sort, timeRange, query]);
 
+  /* ---- navigation contract: see README-NAV.md ----
+     push    = a new destination (Back returns here)
+     replace = a refinement of the current view (Back skips it) */
+  const listRoute = useCallback(
+    (over: Partial<Route> = {}): Route => ({
+      r: subreddit,
+      sort: query ? prevBrowseRef.current.sort : sort,
+      t: query ? prevBrowseRef.current.timeRange : timeRange,
+      ...over,
+    }),
+    [subreddit, query, sort, timeRange]
+  );
+
   const handleSearch = useCallback(
     (nextQuery: string, scope: SearchScope) => {
       const trimmed = nextQuery.trim();
       if (!trimmed) {
-        setQuery("");
+        if (query) nav.push(listRoute());
         return;
       }
-      if (!query) {
-        prevBrowseRef.current = { sort, timeRange };
-        setSort("relevance");
-        setTimeRange("all");
-      }
-      setSearchScope(scope);
-      setQuery(trimmed);
+      nav.push({
+        r: subreddit,
+        q: trimmed,
+        scope,
+        sort: query ? sort : "relevance",
+        t: query ? timeRange : "all",
+      });
     },
-    [query, sort, timeRange]
+    [query, sort, timeRange, subreddit, listRoute]
   );
 
   const toggleSearchScope = useCallback(() => {
-    setSearchScope((s) => (s === "global" ? "sub" : "global"));
-  }, []);
+    nav.replace({ ...route, scope: searchScope === "global" ? "sub" : "global" });
+  }, [route, searchScope]);
 
   const clearSearch = useCallback(() => {
-    setQuery("");
-    setSort(prevBrowseRef.current.sort);
-    setTimeRange(prevBrowseRef.current.timeRange);
-  }, []);
+    nav.push(listRoute());
+  }, [listRoute]);
 
   const changeSubreddit = useCallback(
     (sub: string) => {
-      if (query) {
-        setQuery("");
-        setSort(prevBrowseRef.current.sort);
-        setTimeRange(prevBrowseRef.current.timeRange);
-      }
-      setSubreddit(sub);
+      nav.push(listRoute({ r: sub, q: undefined, scope: undefined }));
     },
-    [query]
+    [listRoute]
+  );
+
+  const setSort = useCallback((next: FeedSort) => nav.replace({ ...nav.current(), sort: next }), []);
+  const setTimeRange = useCallback((next: TimeRange) => nav.replace({ ...nav.current(), t: next }), []);
+
+  const openFilters = useCallback(() => nav.push({ ...nav.current(), modal: "filters" }), []);
+  const closeFilters = useCallback(() => nav.closeTo({ ...nav.current(), modal: undefined }), []);
+
+  const closeReel = useCallback(
+    () => nav.closeTo({ ...nav.current(), post: undefined, comments: undefined }),
+    []
   );
 
   const mediaMap = useMemo(() => {
@@ -234,6 +274,94 @@ export default function App() {
 
   const loadMore = useCallback(() => load(false), [load]);
 
+  /* ---- player (reel) <-> URL ----
+     `post=<id>` in the URL opens the reel at that post. Works for clicks, Back/Forward,
+     refresh and direct links. If the post can't be found we fall back to the list. */
+  const postId = route.post;
+  const findAttempts = useRef(0);
+  useEffect(() => {
+    if (!postId) {
+      findAttempts.current = 0;
+      setReelStart(null);
+      return;
+    }
+    if (reelStart !== null || feed.key !== listKey) return;
+    const idx = displayPosts.findIndex((p) => p.id === postId);
+    if (idx >= 0) {
+      setReelStart(idx);
+      return;
+    }
+    if (feed.loading) return;
+    if (!feed.exhausted && !feed.error && feed.after && findAttempts.current < 15) {
+      findAttempts.current++;
+      loadMore();
+      return;
+    }
+    nav.replace({ ...nav.current(), post: undefined, comments: undefined });
+  }, [postId, reelStart, feed, listKey, displayPosts, loadMore]);
+
+  const openReel = useCallback(
+    (index: number) => {
+      const id = displayPosts[index]?.id;
+      if (!id) return;
+      setReelStart(index);
+      nav.push({
+        r: subreddit,
+        q: query || undefined,
+        scope: query ? searchScope : undefined,
+        sort,
+        t: timeRange,
+        post: id,
+      });
+    },
+    [displayPosts, subreddit, query, searchScope, sort, timeRange]
+  );
+
+  /* keep the URL pointing at the post being viewed (replace: no extra entries) */
+  const onActivePost = useCallback((id: string) => {
+    const cur = nav.current();
+    if (cur.post && cur.post !== id) nav.replace({ ...cur, post: id });
+  }, []);
+
+  /* ---- scroll restoration on Back/Forward/refresh ---- */
+  const pendingY = useRef<number | null>(null);
+  const prevListKey = useRef<string | null>(null);
+  useEffect(() => {
+    const changed = prevListKey.current !== listKey;
+    const first = prevListKey.current === null;
+    prevListKey.current = listKey;
+    const fromHistory = snapshot.type === "pop" || snapshot.type === "init";
+    if (!changed) {
+      // same list underneath (overlay opened/closed, or a replace): nothing to scroll
+      if (fromHistory) {
+        pendingY.current = null;
+        nav.endRestore();
+      }
+      return;
+    }
+    if (fromHistory && snapshot.savedY > 0) {
+      pendingY.current = snapshot.savedY; // wait for the feed, then scroll
+      return;
+    }
+    pendingY.current = null;
+    if (!first) window.scrollTo(0, 0);
+    nav.endRestore();
+  }, [listKey, snapshot.seq, snapshot.type, snapshot.savedY]);
+
+  useEffect(() => {
+    const y = pendingY.current;
+    if (y === null || feed.key !== listKey) return;
+    if (feed.loading && displayPosts.length === 0) return;
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    if (max >= y - 2 || feed.exhausted || feed.error) {
+      window.scrollTo(0, Math.max(0, Math.min(y, max)));
+      pendingY.current = null;
+      nav.endRestore();
+    } else if (!feed.loading) {
+      loadMore();
+    }
+  }, [feed, listKey, displayPosts.length, loadMore, snapshot.seq]);
+
   const shuffle = useCallback(() => {
     const pool = POPULAR_SUBS.filter((s) => s.toLowerCase() !== subreddit.toLowerCase());
     const pick = pool[Math.floor(Math.random() * pool.length)];
@@ -259,6 +387,11 @@ export default function App() {
     <div className="min-h-dvh">
       <a
         href="#main-feed"
+        onClick={(e) => {
+          // keep the skip link from pushing a #hash history entry
+          e.preventDefault();
+          document.getElementById("main-feed")?.focus();
+        }}
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-ember-500 focus:px-3 focus:py-2 focus:text-sm focus:font-bold focus:text-ink-950"
       >
         Skip to feed
@@ -266,7 +399,7 @@ export default function App() {
       <TopBar
         subreddit={subreddit}
         onSubreddit={changeSubreddit}
-        onOpenFilters={() => setFiltersOpen(true)}
+        onOpenFilters={openFilters}
         blacklistCount={filters.blacklist.length}
         loadedCount={displayPosts.length}
         onShuffle={shuffle}
@@ -278,7 +411,7 @@ export default function App() {
         onSort={setSort}
         onTimeRange={setTimeRange}
       />
-      <main id="main-feed" className="mx-auto max-w-[1600px] px-3 md:px-6">
+      <main id="main-feed" tabIndex={-1} className="mx-auto outline-none max-w-[1600px] px-3 md:px-6">
         {query && (
           <div className="pt-5">
             <SearchStrip
@@ -307,7 +440,7 @@ export default function App() {
           initialLoading={feed.loading}
           error={feed.error}
           onRetry={() => load(true)}
-          onOpen={setReelIndex}
+          onOpen={openReel}
           onMediaDead={markMediaDead}
           emptyTitle={emptyTitle}
           emptyHint={emptyHint}
@@ -333,12 +466,13 @@ export default function App() {
           </p>
         )}
       </main>
-      {reelIndex !== null && displayPosts.length > 0 && (
+      {!!route.post && reelStart !== null && displayPosts.length > 0 && (
         <ReelView
           posts={displayPosts}
           mediaMap={mediaMap}
-          startIndex={Math.min(reelIndex, displayPosts.length - 1)}
-          onClose={() => setReelIndex(null)}
+          startIndex={Math.min(reelStart, displayPosts.length - 1)}
+          onClose={closeReel}
+          onActivePost={onActivePost}
           onNeedMore={loadMore}
           loadingMore={feed.loading}
           exhausted={feed.exhausted}
@@ -347,7 +481,7 @@ export default function App() {
       )}
       <FilterModal
         open={filtersOpen}
-        onClose={() => setFiltersOpen(false)}
+        onClose={closeFilters}
         filters={filters}
         onChange={setFilters}
         sort={sort}

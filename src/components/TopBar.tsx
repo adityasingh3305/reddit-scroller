@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { api, type FeedSort, type SearchScope, type SubInfo, type TimeRange } from "../lib/reddit";
 import { fmtScore, POPULAR_SUBS } from "../lib/media";
+import * as nav from "../lib/nav";
 import { IconDice, IconFilter, IconGlobe, IconSearch, IconSpinner, IconX, LogoMark } from "./icons";
 import { SORT_OPTIONS, SortDropdown, TimeRangeDropdown } from "./SortMenus";
 
@@ -120,6 +121,9 @@ export function TopBar({
       window.clearTimeout(id);
     };
   }, [query, mode]);
+
+  /* Back/Forward dismisses the suggestions popover */
+  useEffect(() => nav.subscribe(() => setOpen(false)), []);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
